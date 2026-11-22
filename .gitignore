@@ -12,3 +12,7 @@ CMakeUserPresets.json
 .fetchcontent-cache/
 *.b3rec
 *.zip
+
+# Rust (box3d-sys)
+target/
+Cargo.lock
