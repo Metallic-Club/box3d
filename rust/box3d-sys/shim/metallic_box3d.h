@@ -108,6 +108,74 @@ float mb3_body_mass( uint64_t body );
 void mb3_shape_set_user( uint64_t shape, uint64_t user );
 void mb3_shape_destroy( uint64_t shape );
 
+/// The kinds of joint (mb3_joint.kind).
+enum
+{
+	/// Holds the two frames together.
+	MB3_JOINT_WELD = 0,
+	/// Holds the frames' origins together; B turns freely, within a cone about A's z axis and a twist about B's.
+	MB3_JOINT_SPHERICAL = 1,
+	/// Holds the frames' origins together; B turns about A's z axis only.
+	MB3_JOINT_REVOLUTE = 2,
+	/// B slides along A's x axis and does not turn.
+	MB3_JOINT_PRISMATIC = 3,
+	/// Keeps the frames' origins `length` apart, or between `lower` and `upper` apart, as a spring or rigidly.
+	MB3_JOINT_DISTANCE = 4,
+	/// Locks B's motion along each of A's axes asked for (lock[0..3]), and its turning about all but A's z (lock[3]):
+	/// a plane, a line (a cylindrical joint along z), a point.
+	MB3_JOINT_LOCK = 5,
+	/// Only stops the two bodies colliding.
+	MB3_JOINT_FILTER = 6,
+};
+
+/// A joint between two bodies, at a frame on each (in the body). Fields a kind does not use are ignored.
+typedef struct mb3_joint
+{
+	int kind;
+	uint64_t body_a;
+	uint64_t body_b;
+	mb3_transform frame_a;
+	mb3_transform frame_b;
+	/// Whether the two bodies still collide.
+	bool collide;
+	/// A limit: the angle (radians) of a revolute or a spherical's cone (`upper`), the translation of a prismatic or
+	/// the length of a distance joint.
+	bool limit;
+	float lower;
+	float upper;
+	/// A spherical's twist limit (radians).
+	bool twist_limit;
+	float twist_lower;
+	float twist_upper;
+	/// A spring towards `target` (an angle, a translation; a distance joint's `length`).
+	bool spring;
+	float hertz;
+	float damping;
+	float target;
+	/// A distance joint's rest length.
+	float length;
+	/// A motor along or about the joint's axis, at `motor_speed` with at most `motor_max` force or torque.
+	bool motor;
+	float motor_speed;
+	float motor_max;
+	/// MB3_JOINT_LOCK's axes.
+	bool lock[4];
+} mb3_joint;
+
+/// A joint as `def` says, in `world`. 0 when it could not be made.
+uint64_t mb3_joint_create( uint32_t world, const mb3_joint* def );
+void mb3_joint_destroy( uint64_t joint );
+/// Changes a joint's motor: its speed and most force or torque.
+void mb3_joint_set_motor( uint64_t joint, float speed, float max );
+/// What a joint measures: a revolute's angle, a prismatic's translation, a distance joint's length.
+float mb3_joint_measure( uint64_t joint );
+
+/// Pushes `body` with `force` at world point `point` (NULL: its centre of mass), and turns it with `torque` (NULL:
+/// none), both in the world's axes, waking it.
+void mb3_body_apply( uint64_t body, const float force[3], const float point[3], const float torque[3] );
+/// The world centre of mass of `body`, and its rotational inertia about it in its own axes (diagonal x, y, z).
+void mb3_body_mass_data( uint64_t body, float center[3], float inertia[3] );
+
 #ifdef __cplusplus
 }
 #endif

@@ -89,6 +89,70 @@ pub const MB3_KINEMATIC: c_int = 1;
 /// A body moved by forces and collisions.
 pub const MB3_DYNAMIC: c_int = 2;
 
+/// Holds the two frames together.
+pub const MB3_JOINT_WELD: c_int = 0;
+/// Holds the frames' origins together; B turns within a cone about A's z axis and a twist about B's.
+pub const MB3_JOINT_SPHERICAL: c_int = 1;
+/// Holds the frames' origins together; B turns about A's z axis only.
+pub const MB3_JOINT_REVOLUTE: c_int = 2;
+/// B slides along A's x axis and does not turn.
+pub const MB3_JOINT_PRISMATIC: c_int = 3;
+/// Keeps the frames' origins `length` apart (or between `lower` and `upper`), as a spring or rigidly.
+pub const MB3_JOINT_DISTANCE: c_int = 4;
+/// Locks B's motion along each of A's axes in `lock[0..3]`, and its turning about all but A's z with `lock[3]`.
+pub const MB3_JOINT_LOCK: c_int = 5;
+/// Only stops the two bodies colliding.
+pub const MB3_JOINT_FILTER: c_int = 6;
+
+/// A joint between two bodies at a frame on each (in the body); fields its kind does not use are ignored.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct mb3_joint {
+    /// One of the `MB3_JOINT_*` kinds.
+    pub kind: c_int,
+    /// The first body.
+    pub body_a: u64,
+    /// The second body.
+    pub body_b: u64,
+    /// The joint's frame on the first body.
+    pub frame_a: mb3_transform,
+    /// The joint's frame on the second body.
+    pub frame_b: mb3_transform,
+    /// Whether the two bodies still collide.
+    pub collide: bool,
+    /// A limit: a revolute's angle or a spherical's cone (`upper`, radians), a prismatic's translation, a distance
+    /// joint's length.
+    pub limit: bool,
+    /// The limit's low end.
+    pub lower: f32,
+    /// The limit's high end.
+    pub upper: f32,
+    /// A spherical's twist limit (radians).
+    pub twist_limit: bool,
+    /// The twist limit's low end.
+    pub twist_lower: f32,
+    /// The twist limit's high end.
+    pub twist_upper: f32,
+    /// A spring towards `target` (a distance joint's towards `length`).
+    pub spring: bool,
+    /// The spring's stiffness, in cycles per second.
+    pub hertz: f32,
+    /// The spring's damping ratio.
+    pub damping: f32,
+    /// What the spring pulls towards: an angle or a translation.
+    pub target: f32,
+    /// A distance joint's rest length.
+    pub length: f32,
+    /// A motor along or about the joint's axis.
+    pub motor: bool,
+    /// The motor's speed.
+    pub motor_speed: f32,
+    /// The motor's most force or torque.
+    pub motor_max: f32,
+    /// [`MB3_JOINT_LOCK`]'s axes.
+    pub lock: [bool; 4],
+}
+
 unsafe extern "C" {
     /// A world with `gravity`, stepped on `workers` threads (1: the caller's alone). 0 when it could not be made.
     pub fn mb3_world_create(gravity: *const f32, workers: u32) -> u32;
@@ -164,6 +228,19 @@ unsafe extern "C" {
     pub fn mb3_shape_set_user(shape: u64, user: u64);
     /// Destroys `shape`, updating its body's mass.
     pub fn mb3_shape_destroy(shape: u64);
+    /// A joint as `def` says, in `world`. 0 when it could not be made.
+    pub fn mb3_joint_create(world: u32, def: *const mb3_joint) -> u64;
+    /// Destroys `joint`, waking its bodies.
+    pub fn mb3_joint_destroy(joint: u64);
+    /// Changes a revolute's, prismatic's or distance joint's motor: its speed and most force or torque.
+    pub fn mb3_joint_set_motor(joint: u64, speed: f32, max: f32);
+    /// A revolute's angle, a prismatic's translation, a distance joint's length.
+    pub fn mb3_joint_measure(joint: u64) -> f32;
+    /// Pushes `body` with `force` at world `point` (null: its centre of mass) and turns it with `torque` (null: none),
+    /// in the world's axes, waking it.
+    pub fn mb3_body_apply(body: u64, force: *const f32, point: *const f32, torque: *const f32);
+    /// The world centre of mass of `body`, and its rotational inertia about it in its own axes (x, y, z).
+    pub fn mb3_body_mass_data(body: u64, center: *mut f32, inertia: *mut f32);
 }
 
 #[cfg(test)]
@@ -377,5 +454,70 @@ mod tests {
         };
         assert!(bounce(100.0) > 3.0, "{}", bounce(100.0));
         assert!(bounce(0.0) < 1.6, "{}", bounce(0.0));
+    }
+
+    #[test]
+    fn a_hinge_holds_a_body_up_and_lets_it_swing() {
+        let _worlds = WORLDS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // SAFETY: a world of the test's own, destroyed at the end; every id comes from it.
+        unsafe {
+            let world = mb3_world_create([0.0, -10.0, 0.0].as_ptr(), 1);
+            let anchor = mb3_body_create(world, MB3_STATIC, &at(0.0, 5.0), 1);
+            let bob = mb3_body_create(world, MB3_DYNAMIC, &at(2.0, 5.0), 2);
+            mb3_shape_box(
+                bob,
+                core::ptr::null(),
+                [0.25, 0.25, 0.25].as_ptr(),
+                &MATERIAL,
+                SOLID,
+            );
+            let hinge = mb3_joint {
+                kind: MB3_JOINT_REVOLUTE,
+                body_a: anchor,
+                body_b: bob,
+                frame_a: at(0.0, 0.0),
+                frame_b: at(-2.0, 0.0),
+                ..mb3_joint::default()
+            };
+            let joint = mb3_joint_create(world, &hinge);
+            assert_ne!(joint, 0);
+            for _ in 0..30 {
+                mb3_world_step(world, 1.0 / 60.0, 4);
+            }
+            // It swung down about the hinge, still 2 from it.
+            let mut t = mb3_transform::default();
+            mb3_body_transform(bob, &mut t);
+            let reach = ((t.p[0]).powi(2) + (t.p[1] - 5.0).powi(2)).sqrt();
+            assert!((reach - 2.0).abs() < 0.05, "{reach}");
+            assert!(t.p[1] < 4.5, "{:?}", t.p);
+            assert!(mb3_joint_measure(joint) != 0.0);
+            // A force pushes a free body.
+            let free = mb3_body_create(world, MB3_DYNAMIC, &at(10.0, 5.0), 3);
+            mb3_shape_box(
+                free,
+                core::ptr::null(),
+                [0.5, 0.5, 0.5].as_ptr(),
+                &MATERIAL,
+                SOLID,
+            );
+            let (mut center, mut inertia) = ([0.0f32; 3], [0.0f32; 3]);
+            mb3_body_mass_data(free, center.as_mut_ptr(), inertia.as_mut_ptr());
+            assert!(
+                (center[0] - 10.0).abs() < 1e-4 && inertia[0] > 0.0,
+                "{center:?} {inertia:?}"
+            );
+            mb3_body_apply(
+                free,
+                [0.0, 50_000.0, 0.0].as_ptr(),
+                core::ptr::null(),
+                core::ptr::null(),
+            );
+            mb3_world_step(world, 1.0 / 60.0, 4);
+            assert!(height(free) > 5.0, "{}", height(free));
+            mb3_joint_destroy(joint);
+            mb3_world_destroy(world);
+        }
     }
 }

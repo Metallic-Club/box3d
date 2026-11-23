@@ -299,3 +299,197 @@ void mb3_shape_destroy( uint64_t shape )
 {
 	b3DestroyShape( b3LoadShapeId( shape ), true );
 }
+static void mb3_joint_base( b3JointDef* base, const mb3_joint* def )
+{
+	base->bodyIdA = b3LoadBodyId( def->body_a );
+	base->bodyIdB = b3LoadBodyId( def->body_b );
+	base->localFrameA = mb3_local( &def->frame_a );
+	base->localFrameB = mb3_local( &def->frame_b );
+	base->collideConnected = def->collide;
+}
+
+uint64_t mb3_joint_create( uint32_t world, const mb3_joint* def )
+{
+	b3WorldId id = b3LoadWorldId( world );
+	b3JointId joint = b3_nullJointId;
+	switch ( def->kind )
+	{
+		case MB3_JOINT_WELD:
+		{
+			b3WeldJointDef d = b3DefaultWeldJointDef();
+			mb3_joint_base( &d.base, def );
+			joint = b3CreateWeldJoint( id, &d );
+			break;
+		}
+		case MB3_JOINT_SPHERICAL:
+		{
+			b3SphericalJointDef d = b3DefaultSphericalJointDef();
+			mb3_joint_base( &d.base, def );
+			d.enableConeLimit = def->limit;
+			d.coneAngle = def->upper;
+			d.enableTwistLimit = def->twist_limit;
+			d.lowerTwistAngle = def->twist_lower;
+			d.upperTwistAngle = def->twist_upper;
+			d.enableMotor = def->motor;
+			d.maxMotorTorque = def->motor_max;
+			joint = b3CreateSphericalJoint( id, &d );
+			break;
+		}
+		case MB3_JOINT_REVOLUTE:
+		{
+			b3RevoluteJointDef d = b3DefaultRevoluteJointDef();
+			mb3_joint_base( &d.base, def );
+			d.enableLimit = def->limit;
+			d.lowerAngle = def->lower;
+			d.upperAngle = def->upper;
+			d.enableSpring = def->spring;
+			d.hertz = def->hertz;
+			d.dampingRatio = def->damping;
+			d.targetAngle = def->target;
+			d.enableMotor = def->motor;
+			d.motorSpeed = def->motor_speed;
+			d.maxMotorTorque = def->motor_max;
+			joint = b3CreateRevoluteJoint( id, &d );
+			break;
+		}
+		case MB3_JOINT_PRISMATIC:
+		{
+			b3PrismaticJointDef d = b3DefaultPrismaticJointDef();
+			mb3_joint_base( &d.base, def );
+			d.enableLimit = def->limit;
+			d.lowerTranslation = def->lower;
+			d.upperTranslation = def->upper;
+			d.enableSpring = def->spring;
+			d.hertz = def->hertz;
+			d.dampingRatio = def->damping;
+			d.targetTranslation = def->target;
+			d.enableMotor = def->motor;
+			d.motorSpeed = def->motor_speed;
+			d.maxMotorForce = def->motor_max;
+			joint = b3CreatePrismaticJoint( id, &d );
+			break;
+		}
+		case MB3_JOINT_DISTANCE:
+		{
+			b3DistanceJointDef d = b3DefaultDistanceJointDef();
+			mb3_joint_base( &d.base, def );
+			d.length = def->length;
+			d.enableSpring = def->spring;
+			d.hertz = def->hertz;
+			d.dampingRatio = def->damping;
+			d.enableLimit = def->limit;
+			d.minLength = def->lower;
+			d.maxLength = def->upper;
+			d.enableMotor = def->motor;
+			d.motorSpeed = def->motor_speed;
+			d.maxMotorForce = def->motor_max;
+			joint = b3CreateDistanceJoint( id, &d );
+			break;
+		}
+		case MB3_JOINT_LOCK:
+		{
+			b3MotionLockJointDef d = b3DefaultMotionLockJointDef();
+			mb3_joint_base( &d.base, def );
+			d.lockLinearX = def->lock[0];
+			d.lockLinearY = def->lock[1];
+			d.lockLinearZ = def->lock[2];
+			d.lockAngularXY = def->lock[3];
+			joint = b3CreateMotionLockJoint( id, &d );
+			break;
+		}
+		case MB3_JOINT_FILTER:
+		{
+			b3FilterJointDef d = b3DefaultFilterJointDef();
+			mb3_joint_base( &d.base, def );
+			joint = b3CreateFilterJoint( id, &d );
+			break;
+		}
+		default:
+			return 0;
+	}
+	return b3Joint_IsValid( joint ) ? b3StoreJointId( joint ) : 0;
+}
+
+void mb3_joint_destroy( uint64_t joint )
+{
+	b3JointId id = b3LoadJointId( joint );
+	if ( b3Joint_IsValid( id ) )
+	{
+		b3DestroyJoint( id, true );
+	}
+}
+
+void mb3_joint_set_motor( uint64_t joint, float speed, float max )
+{
+	b3JointId id = b3LoadJointId( joint );
+	switch ( b3Joint_GetType( id ) )
+	{
+		case b3_revoluteJoint:
+			b3RevoluteJoint_EnableMotor( id, true );
+			b3RevoluteJoint_SetMotorSpeed( id, speed );
+			b3RevoluteJoint_SetMaxMotorTorque( id, max );
+			break;
+		case b3_prismaticJoint:
+			b3PrismaticJoint_EnableMotor( id, true );
+			b3PrismaticJoint_SetMotorSpeed( id, speed );
+			b3PrismaticJoint_SetMaxMotorForce( id, max );
+			break;
+		case b3_distanceJoint:
+			b3DistanceJoint_EnableMotor( id, true );
+			b3DistanceJoint_SetMotorSpeed( id, speed );
+			b3DistanceJoint_SetMaxMotorForce( id, max );
+			break;
+		default:
+			return;
+	}
+	b3Joint_WakeBodies( id );
+}
+
+float mb3_joint_measure( uint64_t joint )
+{
+	b3JointId id = b3LoadJointId( joint );
+	switch ( b3Joint_GetType( id ) )
+	{
+		case b3_revoluteJoint:
+			return b3RevoluteJoint_GetAngle( id );
+		case b3_prismaticJoint:
+			return b3PrismaticJoint_GetTranslation( id );
+		case b3_distanceJoint:
+			return b3DistanceJoint_GetCurrentLength( id );
+		default:
+			return 0.0f;
+	}
+}
+
+void mb3_body_apply( uint64_t body, const float force[3], const float point[3], const float torque[3] )
+{
+	b3BodyId id = b3LoadBodyId( body );
+	if ( force != NULL )
+	{
+		if ( point != NULL )
+		{
+			b3Body_ApplyForce( id, mb3_vec( force ), mb3_vec( point ), true );
+		}
+		else
+		{
+			b3Body_ApplyForceToCenter( id, mb3_vec( force ), true );
+		}
+	}
+	if ( torque != NULL )
+	{
+		b3Body_ApplyTorque( id, mb3_vec( torque ), true );
+	}
+}
+
+void mb3_body_mass_data( uint64_t body, float center[3], float inertia[3] )
+{
+	b3BodyId id = b3LoadBodyId( body );
+	b3MassData data = b3Body_GetMassData( id );
+	b3Pos world = b3Body_GetWorldPoint( id, data.center );
+	center[0] = (float)world.x;
+	center[1] = (float)world.y;
+	center[2] = (float)world.z;
+	inertia[0] = data.inertia.cx.x;
+	inertia[1] = data.inertia.cy.y;
+	inertia[2] = data.inertia.cz.z;
+}
