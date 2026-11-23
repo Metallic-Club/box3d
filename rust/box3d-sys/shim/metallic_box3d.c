@@ -6,13 +6,41 @@
 #include "box3d/collision.h"
 
 #include <stddef.h>
+#include <string.h>
 
-// Collision categories. A shape that collides is a PART and meets other PARTs; one that does not is QUERY_ONLY and
-// meets only the QUERY category, which no shape has, so it touches nothing but rays (whose filter is QUERY) still
-// find it: Box3D tests a query against a shape's category and mask both ways.
-#define MB3_PART 0x1ull
-#define MB3_QUERY_ONLY 0x2ull
-#define MB3_QUERY 0x8000000000000000ull
+// A shape's friction and restitution weights travel in its user material id, which Box3D hands the mixing callbacks:
+// the friction weight's bits in the high half, the restitution weight's in the low.
+static uint64_t mb3_weights( float friction_weight, float restitution_weight )
+{
+	uint32_t f, r;
+	memcpy( &f, &friction_weight, sizeof f );
+	memcpy( &r, &restitution_weight, sizeof r );
+	return ( (uint64_t)f << 32 ) | r;
+}
+
+static float mb3_weight( uint64_t id, int high )
+{
+	uint32_t bits = high ? (uint32_t)( id >> 32 ) : (uint32_t)id;
+	float weight;
+	memcpy( &weight, &bits, sizeof weight );
+	return weight;
+}
+
+static float mb3_mix( float a, float weight_a, float b, float weight_b )
+{
+	float total = weight_a + weight_b;
+	return total > 0.0f ? ( a * weight_a + b * weight_b ) / total : 0.5f * ( a + b );
+}
+
+static float mb3_mix_friction( float friction_a, uint64_t id_a, float friction_b, uint64_t id_b )
+{
+	return mb3_mix( friction_a, mb3_weight( id_a, 1 ), friction_b, mb3_weight( id_b, 1 ) );
+}
+
+static float mb3_mix_restitution( float restitution_a, uint64_t id_a, float restitution_b, uint64_t id_b )
+{
+	return mb3_mix( restitution_a, mb3_weight( id_a, 0 ), restitution_b, mb3_weight( id_b, 0 ) );
+}
 
 static b3Vec3 mb3_vec( const float v[3] )
 {
@@ -42,6 +70,8 @@ uint32_t mb3_world_create( const float gravity[3], uint32_t workers )
 	b3WorldDef def = b3DefaultWorldDef();
 	def.gravity = mb3_vec( gravity );
 	def.workerCount = workers < 1 ? 1 : workers;
+	def.frictionCallback = mb3_mix_friction;
+	def.restitutionCallback = mb3_mix_restitution;
 	return b3StoreWorldId( b3CreateWorld( &def ) );
 }
 
@@ -117,8 +147,8 @@ bool mb3_world_cast_ray( uint32_t world, const float origin[3], const float tran
 						 void* context, mb3_ray_hit* hit )
 {
 	b3QueryFilter filter = b3DefaultQueryFilter();
-	filter.categoryBits = MB3_QUERY;
-	filter.maskBits = MB3_PART | MB3_QUERY_ONLY;
+	filter.categoryBits = MB3_QUERY_BIT;
+	filter.maskBits = ~MB3_QUERY_BIT;
 	mb3_ray_context ray = { accept, context, hit, false };
 	b3World_CastRay( b3LoadWorldId( world ), mb3_vec( origin ), mb3_vec( translation ), filter, mb3_ray_callback,
 					 &ray );
@@ -185,44 +215,70 @@ void mb3_body_set_awake( uint64_t body, bool awake )
 	b3Body_SetAwake( b3LoadBodyId( body ), awake );
 }
 
-static b3ShapeDef mb3_shape_def( const mb3_material* material, bool collide )
+float mb3_body_mass( uint64_t body )
+{
+	return b3Body_GetMass( b3LoadBodyId( body ) );
+}
+
+static b3ShapeDef mb3_shape_def( const mb3_material* material, mb3_filter filter )
 {
 	b3ShapeDef def = b3DefaultShapeDef();
 	def.density = material->density;
 	def.baseMaterial.friction = material->friction;
 	def.baseMaterial.restitution = material->restitution;
-	def.filter.categoryBits = collide ? MB3_PART : MB3_QUERY_ONLY;
-	def.filter.maskBits = collide ? ( MB3_PART | MB3_QUERY ) : MB3_QUERY;
+	def.baseMaterial.userMaterialId = mb3_weights( material->friction_weight, material->restitution_weight );
+	def.filter.categoryBits = filter.category;
+	def.filter.maskBits = filter.mask;
 	return def;
 }
 
-uint64_t mb3_shape_box( uint64_t body, const float half[3], const mb3_material* material, bool collide )
+static b3Transform mb3_local( const mb3_transform* local )
 {
-	b3ShapeDef def = mb3_shape_def( material, collide );
-	// Box3D copies the hull into its database, shared by every box of the same size.
-	b3BoxHull box = b3MakeBoxHull( half[0], half[1], half[2] );
+	if ( local == NULL )
+	{
+		return b3Transform_identity;
+	}
+	b3Transform t = { mb3_vec( local->p ), mb3_quat( local->q ) };
+	return t;
+}
+
+uint64_t mb3_shape_box( uint64_t body, const mb3_transform* local, const float half[3], const mb3_material* material,
+						mb3_filter filter )
+{
+	b3ShapeDef def = mb3_shape_def( material, filter );
+	// Box3D copies the hull into its database, shared by every box of the same size and place.
+	b3BoxHull box = b3MakeTransformedBoxHull( half[0], half[1], half[2], mb3_local( local ) );
 	return b3StoreShapeId( b3CreateHullShape( b3LoadBodyId( body ), &def, &box.base ) );
 }
 
-uint64_t mb3_shape_sphere( uint64_t body, float radius, const mb3_material* material, bool collide )
+uint64_t mb3_shape_sphere( uint64_t body, const mb3_transform* local, float radius, const mb3_material* material,
+						   mb3_filter filter )
 {
-	b3ShapeDef def = mb3_shape_def( material, collide );
-	b3Sphere sphere = { { 0.0f, 0.0f, 0.0f }, radius };
+	b3ShapeDef def = mb3_shape_def( material, filter );
+	b3Sphere sphere = { mb3_local( local ).p, radius };
 	return b3StoreShapeId( b3CreateSphereShape( b3LoadBodyId( body ), &def, &sphere ) );
 }
 
-uint64_t mb3_shape_hull( uint64_t body, const float* points, int count, const mb3_material* material, bool collide )
+uint64_t mb3_shape_hull( uint64_t body, const mb3_transform* local, const float* points, int count,
+						 const mb3_material* material, mb3_filter filter )
 {
 	if ( points == NULL || count < 4 || count > B3_MAX_HULL_VERTICES )
 	{
 		return 0;
 	}
-	b3HullData* hull = b3CreateHull( (const b3Vec3*)points, count, count );
+	b3Transform at = mb3_local( local );
+	b3Vec3 placed[B3_MAX_HULL_VERTICES];
+	for ( int i = 0; i < count; ++i )
+	{
+		b3Vec3 point = { points[3 * i], points[3 * i + 1], points[3 * i + 2] };
+		placed[i] = b3TransformPoint( at, point );
+	}
+	b3HullData* hull = b3CreateHull( placed, count, count );
 	if ( hull == NULL )
 	{
 		return 0;
 	}
-	b3ShapeDef def = mb3_shape_def( material, collide );
+	b3ShapeDef def = mb3_shape_def( material, filter );
 	uint64_t shape = b3StoreShapeId( b3CreateHullShape( b3LoadBodyId( body ), &def, hull ) );
 	// The shape keeps a copy of its own.
 	b3DestroyHull( hull );

@@ -21,13 +21,27 @@ typedef struct mb3_transform
 	float q[4];
 } mb3_transform;
 
-/// What a shape is made of.
+/// What a shape is made of. Where two shapes touch, their friction is the average of theirs weighted by their
+/// friction weights, and so is their restitution by their restitution weights (both weights 0: the plain average).
 typedef struct mb3_material
 {
 	float density;
 	float friction;
 	float restitution;
+	float friction_weight;
+	float restitution_weight;
 } mb3_material;
+
+/// Which shapes a shape meets. Two shapes collide when each one's category has a bit of the other's mask. Rays
+/// have the category MB3_QUERY_BIT and meet every other: a shape rays find has that bit in its mask, and no shape has
+/// it in its category.
+typedef struct mb3_filter
+{
+	uint64_t category;
+	uint64_t mask;
+} mb3_filter;
+
+#define MB3_QUERY_BIT 0x8000000000000000ull
 
 /// A body that moved in the last step.
 typedef struct mb3_move
@@ -79,11 +93,16 @@ void mb3_body_velocity( uint64_t body, float linear[3], float angular[3] );
 bool mb3_body_is_awake( uint64_t body );
 void mb3_body_set_awake( uint64_t body, bool awake );
 
-/// Shapes on `body`: a box of half-extents `half`, a sphere, or the convex hull of `count` points (x, y, z each).
-/// One that does not `collide` touches nothing, but rays still hit it. 0 when it could not be made.
-uint64_t mb3_shape_box( uint64_t body, const float half[3], const mb3_material* material, bool collide );
-uint64_t mb3_shape_sphere( uint64_t body, float radius, const mb3_material* material, bool collide );
-uint64_t mb3_shape_hull( uint64_t body, const float* points, int count, const mb3_material* material, bool collide );
+/// Shapes on `body`, placed at `local` in the body (NULL: at its origin, unturned): a box of half-extents `half`, a
+/// sphere, or the convex hull of `count` points (x, y, z each). 0 when it could not be made.
+uint64_t mb3_shape_box( uint64_t body, const mb3_transform* local, const float half[3], const mb3_material* material,
+						mb3_filter filter );
+uint64_t mb3_shape_sphere( uint64_t body, const mb3_transform* local, float radius, const mb3_material* material,
+						   mb3_filter filter );
+uint64_t mb3_shape_hull( uint64_t body, const mb3_transform* local, const float* points, int count,
+						 const mb3_material* material, mb3_filter filter );
+/// The mass of `body`, from its shapes' densities.
+float mb3_body_mass( uint64_t body );
 void mb3_shape_destroy( uint64_t shape );
 
 #ifdef __cplusplus

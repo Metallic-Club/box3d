@@ -21,7 +21,8 @@ pub struct mb3_transform {
     pub q: [f32; 4],
 }
 
-/// What a shape is made of.
+/// What a shape is made of. Where two shapes touch, their friction is the average of theirs weighted by their friction
+/// weights, and their restitution likewise by their restitution weights (both weights 0: the plain average).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct mb3_material {
@@ -31,7 +32,26 @@ pub struct mb3_material {
     pub friction: f32,
     /// Bounciness, 0 to 1.
     pub restitution: f32,
+    /// How much this shape's friction counts where it touches another.
+    pub friction_weight: f32,
+    /// How much this shape's restitution counts where it touches another.
+    pub restitution_weight: f32,
 }
+
+/// Which shapes a shape meets: two collide when each one's category has a bit of the other's mask. Rays have the
+/// category [`MB3_QUERY_BIT`] and meet every other category: a shape rays find has that bit in its mask, and no shape
+/// has it in its category.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct mb3_filter {
+    /// The groups the shape is in.
+    pub category: u64,
+    /// The groups it meets.
+    pub mask: u64,
+}
+
+/// The category of rays: in the mask of every shape they may hit, in no shape's category.
+pub const MB3_QUERY_BIT: u64 = 1 << 63;
 
 /// A body that moved in the last step.
 #[repr(C)]
@@ -112,17 +132,33 @@ unsafe extern "C" {
     /// Wakes `body` or puts it to sleep.
     pub fn mb3_body_set_awake(body: u64, awake: bool);
 
-    /// A box of half-extents `half` on `body`. One that does not `collide` touches nothing, but rays hit it.
-    pub fn mb3_shape_box(body: u64, half: *const f32, material: *const mb3_material, collide: bool) -> u64;
-    /// A sphere about `body`'s origin.
-    pub fn mb3_shape_sphere(body: u64, radius: f32, material: *const mb3_material, collide: bool) -> u64;
-    /// The convex hull of `count` points (x, y, z each, 4 to 128 of them).
+    /// The mass of `body`, from its shapes' densities.
+    pub fn mb3_body_mass(body: u64) -> f32;
+
+    /// A box of half-extents `half` on `body`, placed at `local` in it (null: at its origin, unturned).
+    pub fn mb3_shape_box(
+        body: u64,
+        local: *const mb3_transform,
+        half: *const f32,
+        material: *const mb3_material,
+        filter: mb3_filter,
+    ) -> u64;
+    /// A sphere on `body`, centred at `local`'s position (null: its origin).
+    pub fn mb3_shape_sphere(
+        body: u64,
+        local: *const mb3_transform,
+        radius: f32,
+        material: *const mb3_material,
+        filter: mb3_filter,
+    ) -> u64;
+    /// The convex hull of `count` points (x, y, z each, 4 to 128 of them), placed at `local` in `body`.
     pub fn mb3_shape_hull(
         body: u64,
+        local: *const mb3_transform,
         points: *const f32,
         count: c_int,
         material: *const mb3_material,
-        collide: bool,
+        filter: mb3_filter,
     ) -> u64;
     /// Destroys `shape`, updating its body's mass.
     pub fn mb3_shape_destroy(shape: u64);
@@ -132,33 +168,83 @@ unsafe extern "C" {
 mod tests {
     extern crate std;
 
+    use std::sync::Mutex;
+
     use super::*;
+
+    /// Box3D's table of worlds is global and unlocked: the tests make and destroy theirs one at a time.
+    static WORLDS: Mutex<()> = Mutex::new(());
+
+    const MATERIAL: mb3_material = mb3_material {
+        density: 1000.0,
+        friction: 0.6,
+        restitution: 0.0,
+        friction_weight: 1.0,
+        restitution_weight: 1.0,
+    };
+    /// Collides with its own kind, and rays find it.
+    const SOLID: mb3_filter = mb3_filter {
+        category: 1,
+        mask: 1 | MB3_QUERY_BIT,
+    };
+
+    fn at(x: f32, y: f32) -> mb3_transform {
+        mb3_transform {
+            p: [x, y, 0.0],
+            q: [0.0, 0.0, 0.0, 1.0],
+        }
+    }
+
+    fn settle(world: u32) {
+        for _ in 0..240 {
+            unsafe { mb3_world_step(world, 1.0 / 60.0, 4) };
+        }
+    }
+
+    fn height(body: u64) -> f32 {
+        let mut out = mb3_transform::default();
+        unsafe { mb3_body_transform(body, &mut out) };
+        out.p[1]
+    }
 
     /// A box dropped onto a static floor comes to rest on it, and a ray from above finds it.
     #[test]
     fn a_box_falls_onto_the_floor_and_a_ray_finds_it() {
-        let material = mb3_material {
-            density: 1000.0,
-            friction: 0.6,
-            restitution: 0.0,
-        };
+        let _worlds = WORLDS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         unsafe {
             let world = mb3_world_create([0.0, -9.81, 0.0].as_ptr(), 1);
             assert_ne!(world, 0);
-            let at = |y: f32| mb3_transform {
-                p: [0.0, y, 0.0],
-                q: [0.0, 0.0, 0.0, 1.0],
-            };
-            let floor = mb3_body_create(world, MB3_STATIC, &at(0.0), 1);
-            assert_ne!(mb3_shape_box(floor, [10.0, 0.5, 10.0].as_ptr(), &material, true), 0);
-            let falling = mb3_body_create(world, MB3_DYNAMIC, &at(5.0), 2);
-            assert_ne!(mb3_shape_box(falling, [0.5; 3].as_ptr(), &material, true), 0);
-            for _ in 0..240 {
-                mb3_world_step(world, 1.0 / 60.0, 4);
-            }
-            let mut out = mb3_transform::default();
-            mb3_body_transform(falling, &mut out);
-            assert!((out.p[1] - 1.0).abs() < 0.05, "resting on the floor: {:?}", out.p);
+            let floor = mb3_body_create(world, MB3_STATIC, &at(0.0, 0.0), 1);
+            assert_ne!(
+                mb3_shape_box(
+                    floor,
+                    core::ptr::null(),
+                    [10.0, 0.5, 10.0].as_ptr(),
+                    &MATERIAL,
+                    SOLID
+                ),
+                0
+            );
+            let falling = mb3_body_create(world, MB3_DYNAMIC, &at(0.0, 5.0), 2);
+            assert_ne!(
+                mb3_shape_box(
+                    falling,
+                    core::ptr::null(),
+                    [0.5; 3].as_ptr(),
+                    &MATERIAL,
+                    SOLID
+                ),
+                0
+            );
+            settle(world);
+            assert!(
+                (height(falling) - 1.0).abs() < 0.05,
+                "resting on the floor: {}",
+                height(falling)
+            );
+            assert!((mb3_body_mass(falling) - 1000.0).abs() < 1.0);
             let mut hit = mb3_ray_hit::default();
             assert!(mb3_world_cast_ray(
                 world,
@@ -172,5 +258,92 @@ mod tests {
             assert!((hit.point[1] - 1.5).abs() < 0.05, "{:?}", hit.point);
             mb3_world_destroy(world);
         }
+    }
+
+    /// A shape placed off its body's origin collides there; one whose mask leaves out the floor's category falls
+    /// through it, and one without the query bit is not found by rays.
+    #[test]
+    fn shapes_are_placed_in_their_body_and_filtered() {
+        let _worlds = WORLDS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        unsafe {
+            let world = mb3_world_create([0.0, -9.81, 0.0].as_ptr(), 1);
+            let floor = mb3_body_create(world, MB3_STATIC, &at(0.0, 0.0), 1);
+            mb3_shape_box(
+                floor,
+                core::ptr::null(),
+                [50.0, 0.5, 50.0].as_ptr(),
+                &MATERIAL,
+                SOLID,
+            );
+            // The box sits 2 above its body's origin, so the body rests 2 lower than a plain one.
+            let offset = mb3_body_create(world, MB3_DYNAMIC, &at(0.0, 6.0), 2);
+            mb3_shape_box(offset, &at(0.0, 2.0), [0.5; 3].as_ptr(), &MATERIAL, SOLID);
+            // In another group, which the floor's does not meet, and hidden from rays.
+            let ghost = mb3_body_create(world, MB3_DYNAMIC, &at(10.0, 5.0), 3);
+            let apart = mb3_filter {
+                category: 2,
+                mask: 2,
+            };
+            mb3_shape_sphere(ghost, core::ptr::null(), 0.5, &MATERIAL, apart);
+            settle(world);
+            assert!((height(offset) + 1.0).abs() < 0.05, "{}", height(offset));
+            assert!(height(ghost) < -10.0, "fell through: {}", height(ghost));
+            let mut hit = mb3_ray_hit::default();
+            let found = mb3_world_cast_ray(
+                world,
+                [10.0, 2.0, 0.0].as_ptr(),
+                [0.0, -100.0, 0.0].as_ptr(),
+                None,
+                core::ptr::null_mut(),
+                &mut hit,
+            );
+            assert!(
+                found && hit.user == 1,
+                "the floor, not the ghost below it: {hit:?}"
+            );
+            mb3_world_destroy(world);
+        }
+    }
+
+    /// Bounciness mixes by weight: a ball with restitution 1 and all the weight bounces off a dead floor.
+    #[test]
+    fn restitution_mixes_by_weight() {
+        let _worlds = WORLDS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let bounce = |weight: f32| unsafe {
+            let world = mb3_world_create([0.0, -9.81, 0.0].as_ptr(), 1);
+            let floor = mb3_body_create(world, MB3_STATIC, &at(0.0, 0.0), 1);
+            mb3_shape_box(
+                floor,
+                core::ptr::null(),
+                [10.0, 0.5, 10.0].as_ptr(),
+                &MATERIAL,
+                SOLID,
+            );
+            let ball = mb3_body_create(world, MB3_DYNAMIC, &at(0.0, 4.0), 2);
+            let springy = mb3_material {
+                restitution: 1.0,
+                restitution_weight: weight,
+                ..MATERIAL
+            };
+            mb3_shape_sphere(ball, core::ptr::null(), 0.5, &springy, SOLID);
+            let mut highest_after = 0.0f32;
+            let mut landed = false;
+            for _ in 0..120 {
+                mb3_world_step(world, 1.0 / 60.0, 4);
+                let y = height(ball);
+                landed |= y < 1.2;
+                if landed {
+                    highest_after = highest_after.max(y);
+                }
+            }
+            mb3_world_destroy(world);
+            highest_after
+        };
+        assert!(bounce(100.0) > 3.0, "{}", bounce(100.0));
+        assert!(bounce(0.0) < 1.6, "{}", bounce(0.0));
     }
 }

@@ -24,7 +24,10 @@ fn main() {
     sources.retain(|path| path.file_name() != wide8.file_name());
 
     let mut box3d = base(&include, &src, msvc);
-    box3d.files(&sources).file(shim.join("metallic_box3d.c")).include(&shim);
+    box3d
+        .files(&sources)
+        .file(shim.join("metallic_box3d.c"))
+        .include(&shim);
     box3d.compile("box3d");
 
     if x86 {
