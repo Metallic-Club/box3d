@@ -78,7 +78,8 @@ void mb3_world_step( uint32_t world, float dt, int sub_steps );
 /// The bodies that moved in the last step: copies up to `capacity` into `out` and returns how many there are.
 int mb3_world_moves( uint32_t world, mb3_move* out, int capacity );
 int mb3_world_awake_count( uint32_t world );
-/// The nearest shape along `translation` from `origin` whose body `accept` takes (every one when it is NULL).
+/// The nearest shape along `translation` from `origin` that `accept` takes (every one when it is NULL), by its user data
+/// (see mb3_shape_set_user).
 bool mb3_world_cast_ray( uint32_t world, const float origin[3], const float translation[3], mb3_accept_fn* accept,
 						 void* context, mb3_ray_hit* hit );
 
@@ -103,6 +104,8 @@ uint64_t mb3_shape_hull( uint64_t body, const mb3_transform* local, const float*
 						 const mb3_material* material, mb3_filter filter );
 /// The mass of `body`, from its shapes' densities.
 float mb3_body_mass( uint64_t body );
+/// Gives `shape` user data of its own (not 0), which rays report in place of its body's: one of several shapes on a body.
+void mb3_shape_set_user( uint64_t shape, uint64_t user );
 void mb3_shape_destroy( uint64_t shape );
 
 #ifdef __cplusplus

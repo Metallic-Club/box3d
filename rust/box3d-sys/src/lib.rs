@@ -69,7 +69,7 @@ pub struct mb3_move {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct mb3_ray_hit {
-    /// The user data of the body hit.
+    /// The user data of the shape hit, or of its body when the shape has none.
     pub user: u64,
     /// The point hit.
     pub point: [f32; 3],
@@ -160,6 +160,8 @@ unsafe extern "C" {
         material: *const mb3_material,
         filter: mb3_filter,
     ) -> u64;
+    /// Gives `shape` user data of its own (not 0), which rays report in place of its body's.
+    pub fn mb3_shape_set_user(shape: u64, user: u64);
     /// Destroys `shape`, updating its body's mass.
     pub fn mb3_shape_destroy(shape: u64);
 }
@@ -303,6 +305,36 @@ mod tests {
                 found && hit.user == 1,
                 "the floor, not the ghost below it: {hit:?}"
             );
+            mb3_world_destroy(world);
+        }
+    }
+
+    /// A body with two shapes: a ray reports the shape it hits by the shape's own user data, and the body's for a
+    /// shape without.
+    #[test]
+    fn rays_report_the_shape_hit() {
+        let _worlds = WORLDS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        unsafe {
+            let world = mb3_world_create([0.0, -9.81, 0.0].as_ptr(), 1);
+            let body = mb3_body_create(world, MB3_STATIC, &at(0.0, 0.0), 1);
+            let left = mb3_shape_box(body, &at(-2.0, 0.0), [0.5; 3].as_ptr(), &MATERIAL, SOLID);
+            mb3_shape_box(body, &at(2.0, 0.0), [0.5; 3].as_ptr(), &MATERIAL, SOLID);
+            mb3_shape_set_user(left, 7);
+            let cast = |x: f32| {
+                let mut hit = mb3_ray_hit::default();
+                let found = mb3_world_cast_ray(
+                    world,
+                    [x, 5.0, 0.0].as_ptr(),
+                    [0.0, -10.0, 0.0].as_ptr(),
+                    None,
+                    core::ptr::null_mut(),
+                    &mut hit,
+                );
+                found.then_some(hit.user)
+            };
+            assert_eq!((cast(-2.0), cast(2.0), cast(0.0)), (Some(7), Some(1), None));
             mb3_world_destroy(world);
         }
     }

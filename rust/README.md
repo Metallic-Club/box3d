@@ -13,7 +13,7 @@ not automatically (Metallic's ADR 0005).
 Metallic depends on it by tag:
 
 ```toml
-box3d-sys = { git = "https://github.com/Metallic-Club/box3d", tag = "metallic-v0.2.0" }
+box3d-sys = { git = "https://github.com/Metallic-Club/box3d", tag = "metallic-v0.3.0" }
 ```
 
 Test with `cargo test --manifest-path rust/box3d-sys/Cargo.toml`.

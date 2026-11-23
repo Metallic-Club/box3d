@@ -124,7 +124,12 @@ static float mb3_ray_callback( b3ShapeId shapeId, b3Pos point, b3Vec3 normal, fl
 	(void)triangleIndex;
 	(void)childIndex;
 	mb3_ray_context* ray = context;
-	uint64_t user = (uint64_t)(uintptr_t)b3Body_GetUserData( b3Shape_GetBody( shapeId ) );
+	// The shape's own user data when it has some (one of several on a body), else its body's.
+	uint64_t user = (uint64_t)(uintptr_t)b3Shape_GetUserData( shapeId );
+	if ( user == 0 )
+	{
+		user = (uint64_t)(uintptr_t)b3Body_GetUserData( b3Shape_GetBody( shapeId ) );
+	}
 	if ( ray->accept != NULL && ray->accept( ray->context, user ) == false )
 	{
 		// Filtered: the ray goes on as if it were not there.
@@ -283,6 +288,11 @@ uint64_t mb3_shape_hull( uint64_t body, const mb3_transform* local, const float*
 	// The shape keeps a copy of its own.
 	b3DestroyHull( hull );
 	return shape;
+}
+
+void mb3_shape_set_user( uint64_t shape, uint64_t user )
+{
+	b3Shape_SetUserData( b3LoadShapeId( shape ), (void*)(uintptr_t)user );
 }
 
 void mb3_shape_destroy( uint64_t shape )
