@@ -911,21 +911,20 @@ void b3PrepareContacts_Overflow( b3StepContext* context )
 	b3ConstraintGraph* graph = context->graph;
 	b3GraphColor* color = graph->colors + B3_OVERFLOW_INDEX;
 
-	B3_ASSERT( color->contacts.count <= UINT16_MAX );
-	uint16_t count = (uint16_t)color->contacts.count;
-	if ( count == 0 )
+	// Metallic: a block counts at most UINT16_MAX contacts, and many overlapping compound bodies put more than that
+	// in the overflow color, so they go in blocks of that many.
+	int total = color->contacts.count;
+	for ( int start = 0; start < total; start += UINT16_MAX )
 	{
-		return;
+		b3SolverBlock block = {
+			.startIndex = start,
+			.count = (uint16_t)b3MinInt( total - start, UINT16_MAX ),
+			.blockType = b3_overflowBlock,
+			.colorIndex = B3_OVERFLOW_INDEX,
+		};
+
+		b3PrepareContacts_Mesh( block, context );
 	}
-
-	b3SolverBlock block = {
-		.startIndex = 0,
-		.count = count,
-		.blockType = b3_overflowBlock,
-		.colorIndex = B3_OVERFLOW_INDEX,
-	};
-
-	b3PrepareContacts_Mesh( block, context );
 }
 
 void b3WarmStartContacts_Overflow( b3StepContext* context )
@@ -933,20 +932,20 @@ void b3WarmStartContacts_Overflow( b3StepContext* context )
 	b3ConstraintGraph* graph = context->graph;
 	b3GraphColor* color = graph->colors + B3_OVERFLOW_INDEX;
 
-	uint16_t count = (uint16_t)color->contacts.count;
-	if ( count == 0 )
+	// Metallic: a block counts at most UINT16_MAX contacts, and many overlapping compound bodies put more than that
+	// in the overflow color, so they go in blocks of that many.
+	int total = color->contacts.count;
+	for ( int start = 0; start < total; start += UINT16_MAX )
 	{
-		return;
+		b3SolverBlock block = {
+			.startIndex = start,
+			.count = (uint16_t)b3MinInt( total - start, UINT16_MAX ),
+			.blockType = b3_overflowBlock,
+			.colorIndex = B3_OVERFLOW_INDEX,
+		};
+
+		b3WarmStartContacts_Mesh( block, context );
 	}
-
-	b3SolverBlock block = {
-		.startIndex = 0,
-		.count = count,
-		.blockType = b3_overflowBlock,
-		.colorIndex = B3_OVERFLOW_INDEX,
-	};
-
-	b3WarmStartContacts_Mesh( block, context );
 }
 
 void b3PushContacts_Overflow( b3StepContext* context )
@@ -954,20 +953,20 @@ void b3PushContacts_Overflow( b3StepContext* context )
 	b3ConstraintGraph* graph = context->graph;
 	b3GraphColor* color = graph->colors + B3_OVERFLOW_INDEX;
 
-	uint16_t count = (uint16_t)color->contacts.count;
-	if ( count == 0 )
+	// Metallic: a block counts at most UINT16_MAX contacts, and many overlapping compound bodies put more than that
+	// in the overflow color, so they go in blocks of that many.
+	int total = color->contacts.count;
+	for ( int start = 0; start < total; start += UINT16_MAX )
 	{
-		return;
+		b3SolverBlock block = {
+			.startIndex = start,
+			.count = (uint16_t)b3MinInt( total - start, UINT16_MAX ),
+			.blockType = b3_overflowBlock,
+			.colorIndex = B3_OVERFLOW_INDEX,
+		};
+
+		b3PushContacts_Mesh( block, context );
 	}
-
-	b3SolverBlock block = {
-		.startIndex = 0,
-		.count = count,
-		.blockType = b3_overflowBlock,
-		.colorIndex = B3_OVERFLOW_INDEX,
-	};
-
-	b3PushContacts_Mesh( block, context );
 }
 
 void b3SolveContacts_Overflow( b3StepContext* context )
@@ -975,20 +974,20 @@ void b3SolveContacts_Overflow( b3StepContext* context )
 	b3ConstraintGraph* graph = context->graph;
 	b3GraphColor* color = graph->colors + B3_OVERFLOW_INDEX;
 
-	uint16_t count = (uint16_t)color->contacts.count;
-	if ( count == 0 )
+	// Metallic: a block counts at most UINT16_MAX contacts, and many overlapping compound bodies put more than that
+	// in the overflow color, so they go in blocks of that many.
+	int total = color->contacts.count;
+	for ( int start = 0; start < total; start += UINT16_MAX )
 	{
-		return;
+		b3SolverBlock block = {
+			.startIndex = start,
+			.count = (uint16_t)b3MinInt( total - start, UINT16_MAX ),
+			.blockType = b3_overflowBlock,
+			.colorIndex = B3_OVERFLOW_INDEX,
+		};
+
+		b3SolveContacts_Mesh( block, context );
 	}
-
-	b3SolverBlock block = {
-		.startIndex = 0,
-		.count = count,
-		.blockType = b3_overflowBlock,
-		.colorIndex = B3_OVERFLOW_INDEX,
-	};
-
-	b3SolveContacts_Mesh( block, context );
 }
 
 void b3ApplyRestitution_Overflow( b3StepContext* context )
@@ -996,20 +995,20 @@ void b3ApplyRestitution_Overflow( b3StepContext* context )
 	b3ConstraintGraph* graph = context->graph;
 	b3GraphColor* color = graph->colors + B3_OVERFLOW_INDEX;
 
-	uint16_t count = (uint16_t)color->contacts.count;
-	if ( count == 0 )
+	// Metallic: a block counts at most UINT16_MAX contacts, and many overlapping compound bodies put more than that
+	// in the overflow color, so they go in blocks of that many.
+	int total = color->contacts.count;
+	for ( int start = 0; start < total; start += UINT16_MAX )
 	{
-		return;
+		b3SolverBlock block = {
+			.startIndex = start,
+			.count = (uint16_t)b3MinInt( total - start, UINT16_MAX ),
+			.blockType = b3_overflowBlock,
+			.colorIndex = B3_OVERFLOW_INDEX,
+		};
+
+		b3ApplyRestitution_Mesh( block, context );
 	}
-
-	b3SolverBlock block = {
-		.startIndex = 0,
-		.count = count,
-		.blockType = b3_overflowBlock,
-		.colorIndex = B3_OVERFLOW_INDEX,
-	};
-
-	b3ApplyRestitution_Mesh( block, context );
 }
 
 void b3StoreImpulses_Overflow( b3StepContext* context )
@@ -1017,20 +1016,20 @@ void b3StoreImpulses_Overflow( b3StepContext* context )
 	b3ConstraintGraph* graph = context->graph;
 	b3GraphColor* color = graph->colors + B3_OVERFLOW_INDEX;
 
-	uint16_t count = (uint16_t)color->contacts.count;
-	if ( count == 0 )
+	// Metallic: a block counts at most UINT16_MAX contacts, and many overlapping compound bodies put more than that
+	// in the overflow color, so they go in blocks of that many.
+	int total = color->contacts.count;
+	for ( int start = 0; start < total; start += UINT16_MAX )
 	{
-		return;
+		b3SolverBlock block = {
+			.startIndex = start,
+			.count = (uint16_t)b3MinInt( total - start, UINT16_MAX ),
+			.blockType = b3_overflowBlock,
+			.colorIndex = B3_OVERFLOW_INDEX,
+		};
+
+		b3StoreImpulses_Mesh( block, context, 0 );
 	}
-
-	b3SolverBlock block = {
-		.startIndex = 0,
-		.count = count,
-		.blockType = b3_overflowBlock,
-		.colorIndex = B3_OVERFLOW_INDEX,
-	};
-
-	b3StoreImpulses_Mesh( block, context, 0 );
 }
 
 void b3PrepareContacts_Convex( b3SolverBlock block, b3StepContext* context )
