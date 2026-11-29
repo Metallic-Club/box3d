@@ -82,6 +82,34 @@ pub struct mb3_ray_hit {
 /// Whether a ray may hit the body with user data `user`.
 pub type mb3_accept_fn = unsafe extern "C" fn(context: *mut c_void, user: u64) -> bool;
 
+/// A capsule for the character mover queries: its two hemispheres' centres, relative to the query's origin, and its
+/// radius.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct mb3_capsule {
+    /// The first hemisphere's centre.
+    pub center1: [f32; 3],
+    /// The second hemisphere's centre.
+    pub center2: [f32; 3],
+    /// The hemispheres' radius.
+    pub radius: f32,
+}
+
+/// A plane between a capsule mover and a shape it touches, relative to the query's origin: the capsule's core point
+/// `p` is clear of it when `dot(normal, p) >= offset`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct mb3_mover_plane {
+    /// The user data of the shape, or of its body when the shape has none.
+    pub user: u64,
+    /// The plane's normal, pointing at the mover.
+    pub normal: [f32; 3],
+    /// The plane's offset along its normal.
+    pub offset: f32,
+    /// The shape's closest point.
+    pub point: [f32; 3],
+}
+
 /// A body that never moves.
 pub const MB3_STATIC: c_int = 0;
 /// A body moved by setting its velocity, unmoved by forces.
@@ -175,6 +203,34 @@ unsafe extern "C" {
         accept: Option<mb3_accept_fn>,
         context: *mut c_void,
         hit: *mut mb3_ray_hit,
+    ) -> bool;
+    /// The planes between `capsule` at `origin` and every shape it touches that `accept` takes: writes up to
+    /// `capacity` into `out`, returns how many there are.
+    pub fn mb3_world_collide_mover(
+        world: u32,
+        origin: *const f32,
+        capsule: *const mb3_capsule,
+        accept: Option<mb3_accept_fn>,
+        context: *mut c_void,
+        out: *mut mb3_mover_plane,
+        capacity: c_int,
+    ) -> c_int;
+    /// How far (0 to 1) `capsule` at `origin` moves along `translation` before meeting a shape `accept` takes.
+    pub fn mb3_world_cast_mover(
+        world: u32,
+        origin: *const f32,
+        capsule: *const mb3_capsule,
+        translation: *const f32,
+        accept: Option<mb3_accept_fn>,
+        context: *mut c_void,
+    ) -> f32;
+    /// Whether `capsule` at `origin` overlaps a shape `accept` takes.
+    pub fn mb3_world_overlap_capsule(
+        world: u32,
+        origin: *const f32,
+        capsule: *const mb3_capsule,
+        accept: Option<mb3_accept_fn>,
+        context: *mut c_void,
     ) -> bool;
 
     /// A body of `kind` ([`MB3_STATIC`], ...) at `at`, carrying `user`. 0 when it could not be made.
@@ -284,6 +340,86 @@ mod tests {
         let mut out = mb3_transform::default();
         unsafe { mb3_body_transform(body, &mut out) };
         out.p[1]
+    }
+
+    /// A capsule mover standing on a floor beside a wall: it touches the floor (one plane, facing up), a cast into the
+    /// wall stops short of it, one along the floor goes all the way, and it overlaps the wall only when put into it.
+    /// The filter callback skips what it refuses.
+    #[test]
+    fn a_capsule_mover_collides_casts_and_overlaps() {
+        let _worlds = WORLDS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        unsafe extern "C" fn not_the_wall(_: *mut c_void, user: u64) -> bool {
+            user != 2
+        }
+        unsafe {
+            let world = mb3_world_create([0.0, -9.81, 0.0].as_ptr(), 1);
+            // The floor's top at y = 0, the wall's face at x = 3.
+            let floor = mb3_body_create(world, MB3_STATIC, &at(0.0, -0.5), 1);
+            mb3_shape_box(floor, core::ptr::null(), [20.0, 0.5, 20.0].as_ptr(), &MATERIAL, SOLID);
+            let wall = mb3_body_create(world, MB3_STATIC, &at(4.0, 2.0), 2);
+            mb3_shape_box(wall, core::ptr::null(), [1.0, 2.0, 20.0].as_ptr(), &MATERIAL, SOLID);
+            // 2 m tall, 0.5 m round, its feet on the floor.
+            let capsule = mb3_capsule {
+                center1: [0.0, 0.5, 0.0],
+                center2: [0.0, 1.5, 0.0],
+                radius: 0.5,
+            };
+            let origin = [0.0, 0.0, 0.0];
+            let mut planes = [mb3_mover_plane::default(); 8];
+            let count = mb3_world_collide_mover(
+                world,
+                origin.as_ptr(),
+                &capsule,
+                None,
+                core::ptr::null_mut(),
+                planes.as_mut_ptr(),
+                8,
+            );
+            assert_eq!(count, 1, "{planes:?}");
+            assert_eq!(planes[0].user, 1);
+            assert!(planes[0].normal[1] > 0.99, "{:?}", planes[0]);
+            // Into the wall: stops with the capsule's side at x = 3.
+            let into = mb3_world_cast_mover(
+                world,
+                origin.as_ptr(),
+                &capsule,
+                [5.0, 0.0, 0.0].as_ptr(),
+                None,
+                core::ptr::null_mut(),
+            );
+            assert!((into * 5.0 - 2.5).abs() < 0.05, "{into}");
+            // Skipping the wall, nothing stops it.
+            let through = mb3_world_cast_mover(
+                world,
+                origin.as_ptr(),
+                &capsule,
+                [5.0, 0.0, 0.0].as_ptr(),
+                Some(not_the_wall),
+                core::ptr::null_mut(),
+            );
+            assert_eq!(through, 1.0);
+            let above = [0.0, 0.02, 0.0];
+            let clear = mb3_world_overlap_capsule(world, above.as_ptr(), &capsule, None, core::ptr::null_mut());
+            assert!(!clear, "just above the floor, nothing overlaps");
+            let inside = mb3_world_overlap_capsule(
+                world,
+                [3.2, 0.1, 0.0].as_ptr(),
+                &capsule,
+                None,
+                core::ptr::null_mut(),
+            );
+            assert!(inside);
+            assert!(!mb3_world_overlap_capsule(
+                world,
+                [3.2, 0.1, 0.0].as_ptr(),
+                &capsule,
+                Some(not_the_wall),
+                core::ptr::null_mut(),
+            ));
+            mb3_world_destroy(world);
+        }
     }
 
     /// A box dropped onto a static floor comes to rest on it, and a ray from above finds it.

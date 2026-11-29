@@ -160,6 +160,125 @@ bool mb3_world_cast_ray( uint32_t world, const float origin[3], const float tran
 	return ray.found;
 }
 
+/// The user data a query reports for `shapeId`: the shape's own when it has some, else its body's.
+static uint64_t mb3_user_of( b3ShapeId shapeId )
+{
+	uint64_t user = (uint64_t)(uintptr_t)b3Shape_GetUserData( shapeId );
+	if ( user == 0 )
+	{
+		user = (uint64_t)(uintptr_t)b3Body_GetUserData( b3Shape_GetBody( shapeId ) );
+	}
+	return user;
+}
+
+/// The filter of the mover queries: the ray filter (the shapes rays may hit).
+static b3QueryFilter mb3_query_filter( void )
+{
+	b3QueryFilter filter = b3DefaultQueryFilter();
+	filter.categoryBits = MB3_QUERY_BIT;
+	filter.maskBits = ~MB3_QUERY_BIT;
+	return filter;
+}
+
+static b3Capsule mb3_load_capsule( const mb3_capsule* capsule )
+{
+	b3Capsule out = { 0 };
+	out.center1 = mb3_vec( capsule->center1 );
+	out.center2 = mb3_vec( capsule->center2 );
+	out.radius = capsule->radius;
+	return out;
+}
+
+typedef struct mb3_query_context
+{
+	mb3_accept_fn* accept;
+	void* context;
+	mb3_mover_plane* out;
+	int capacity;
+	int count;
+	bool found;
+} mb3_query_context;
+
+static bool mb3_query_accepts( mb3_query_context* query, b3ShapeId shapeId )
+{
+	return query->accept == NULL || query->accept( query->context, mb3_user_of( shapeId ) );
+}
+
+static bool mb3_mover_filter( b3ShapeId shapeId, void* context )
+{
+	return mb3_query_accepts( context, shapeId );
+}
+
+static bool mb3_plane_callback( b3ShapeId shapeId, const b3PlaneResult* planes, int planeCount, void* context )
+{
+	mb3_query_context* query = context;
+	if ( mb3_query_accepts( query, shapeId ) == false )
+	{
+		// Skipped: the query goes on to the other shapes.
+		return true;
+	}
+	uint64_t user = mb3_user_of( shapeId );
+	for ( int i = 0; i < planeCount; ++i )
+	{
+		if ( query->count < query->capacity )
+		{
+			mb3_mover_plane* plane = query->out + query->count;
+			plane->user = user;
+			plane->normal[0] = planes[i].plane.normal.x;
+			plane->normal[1] = planes[i].plane.normal.y;
+			plane->normal[2] = planes[i].plane.normal.z;
+			plane->offset = planes[i].plane.offset;
+			plane->point[0] = planes[i].point.x;
+			plane->point[1] = planes[i].point.y;
+			plane->point[2] = planes[i].point.z;
+		}
+		query->count += 1;
+	}
+	return true;
+}
+
+int mb3_world_collide_mover( uint32_t world, const float origin[3], const mb3_capsule* capsule, mb3_accept_fn* accept,
+							 void* context, mb3_mover_plane* out, int capacity )
+{
+	b3Capsule mover = mb3_load_capsule( capsule );
+	mb3_query_context query = { accept, context, out, capacity, 0, false };
+	b3World_CollideMover( b3LoadWorldId( world ), mb3_vec( origin ), &mover, mb3_query_filter(), mb3_plane_callback,
+						  &query );
+	return query.count;
+}
+
+float mb3_world_cast_mover( uint32_t world, const float origin[3], const mb3_capsule* capsule,
+							const float translation[3], mb3_accept_fn* accept, void* context )
+{
+	b3Capsule mover = mb3_load_capsule( capsule );
+	mb3_query_context query = { accept, context, NULL, 0, 0, false };
+	return b3World_CastMover( b3LoadWorldId( world ), mb3_vec( origin ), &mover, mb3_vec( translation ),
+							  mb3_query_filter(), mb3_mover_filter, &query );
+}
+
+static bool mb3_overlap_callback( b3ShapeId shapeId, void* context )
+{
+	mb3_query_context* query = context;
+	if ( mb3_query_accepts( query, shapeId ) == false )
+	{
+		return true;
+	}
+	query->found = true;
+	// One is enough.
+	return false;
+}
+
+bool mb3_world_overlap_capsule( uint32_t world, const float origin[3], const mb3_capsule* capsule,
+								mb3_accept_fn* accept, void* context )
+{
+	b3Vec3 points[2] = { mb3_vec( capsule->center1 ), mb3_vec( capsule->center2 ) };
+	b3ShapeProxy proxy = { points, 2, capsule->radius };
+	mb3_query_context query = { accept, context, NULL, 0, 0, false };
+	b3World_OverlapShape( b3LoadWorldId( world ), mb3_vec( origin ), &proxy, mb3_query_filter(), mb3_overlap_callback,
+						  &query );
+	return query.found;
+}
+
 uint64_t mb3_body_create( uint32_t world, int type, const mb3_transform* at, uint64_t user )
 {
 	b3BodyDef def = b3DefaultBodyDef();

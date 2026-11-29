@@ -1,6 +1,6 @@
 [package]
 name = "box3d-sys"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Box3D, built with cc, behind a flat C interface (shim/metallic_box3d.h) for Metallic"

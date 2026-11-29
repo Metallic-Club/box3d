@@ -83,6 +83,39 @@ int mb3_world_awake_count( uint32_t world );
 bool mb3_world_cast_ray( uint32_t world, const float origin[3], const float translation[3], mb3_accept_fn* accept,
 						 void* context, mb3_ray_hit* hit );
 
+/// A capsule for the character mover queries: the centres of its two hemispheres, relative to the query's origin, and
+/// its radius.
+typedef struct mb3_capsule
+{
+	float center1[3];
+	float center2[3];
+	float radius;
+} mb3_capsule;
+
+/// A plane between a capsule mover and a shape it touches or overlaps (b3PlaneResult), relative to the query's
+/// origin: its outward normal (pointing at the mover) and offset, so the capsule's core point `p` is clear of it when
+/// dot(normal, p) >= offset; the shape's closest point; and the shape's user data (as rays report it).
+typedef struct mb3_mover_plane
+{
+	uint64_t user;
+	float normal[3];
+	float offset;
+	float point[3];
+} mb3_mover_plane;
+
+/// The planes between `capsule` at `origin` and every shape it touches that `accept` takes (every one when it is
+/// NULL), for a plane solver. Writes up to `capacity` into `out` and returns how many there are. Uses the ray filter:
+/// the shapes rays may hit.
+int mb3_world_collide_mover( uint32_t world, const float origin[3], const mb3_capsule* capsule, mb3_accept_fn* accept,
+							 void* context, mb3_mover_plane* out, int capacity );
+/// How far `capsule` at `origin` moves along `translation` (a fraction, 0 to 1) before it would meet a shape that
+/// `accept` takes, sliding past what it only grazes (b3World_CastMover).
+float mb3_world_cast_mover( uint32_t world, const float origin[3], const mb3_capsule* capsule,
+							const float translation[3], mb3_accept_fn* accept, void* context );
+/// Whether `capsule` at `origin` overlaps a shape that `accept` takes: room to stand up, for one.
+bool mb3_world_overlap_capsule( uint32_t world, const float origin[3], const mb3_capsule* capsule,
+								mb3_accept_fn* accept, void* context );
+
 /// A body of `type` (MB3_STATIC, ...) at `at`, carrying `user`. 0 when it could not be made.
 uint64_t mb3_body_create( uint32_t world, int type, const mb3_transform* at, uint64_t user );
 void mb3_body_destroy( uint64_t body );
