@@ -403,9 +403,21 @@ mod tests {
             let world = mb3_world_create([0.0, -9.81, 0.0].as_ptr(), 1);
             // The floor's top at y = 0, the wall's face at x = 3.
             let floor = mb3_body_create(world, MB3_STATIC, &at(0.0, -0.5), 1);
-            mb3_shape_box(floor, core::ptr::null(), [20.0, 0.5, 20.0].as_ptr(), &MATERIAL, SOLID);
+            mb3_shape_box(
+                floor,
+                core::ptr::null(),
+                [20.0, 0.5, 20.0].as_ptr(),
+                &MATERIAL,
+                SOLID,
+            );
             let wall = mb3_body_create(world, MB3_STATIC, &at(4.0, 2.0), 2);
-            mb3_shape_box(wall, core::ptr::null(), [1.0, 2.0, 20.0].as_ptr(), &MATERIAL, SOLID);
+            mb3_shape_box(
+                wall,
+                core::ptr::null(),
+                [1.0, 2.0, 20.0].as_ptr(),
+                &MATERIAL,
+                SOLID,
+            );
             // 2 m tall, 0.5 m round, its feet on the floor.
             let capsule = mb3_capsule {
                 center1: [0.0, 0.5, 0.0],
@@ -447,7 +459,13 @@ mod tests {
             );
             assert_eq!(through, 1.0);
             let above = [0.0, 0.02, 0.0];
-            let clear = mb3_world_overlap_capsule(world, above.as_ptr(), &capsule, None, core::ptr::null_mut());
+            let clear = mb3_world_overlap_capsule(
+                world,
+                above.as_ptr(),
+                &capsule,
+                None,
+                core::ptr::null_mut(),
+            );
             assert!(!clear, "just above the floor, nothing overlaps");
             let inside = mb3_world_overlap_capsule(
                 world,
@@ -486,9 +504,21 @@ mod tests {
             let world = mb3_world_create([0.0, 0.0, 0.0].as_ptr(), 1);
             // The floor's top at y = 0; a crate from y = 4 to 6 the casts start in.
             let floor = mb3_body_create(world, MB3_STATIC, &at(0.0, -0.5), 1);
-            mb3_shape_box(floor, core::ptr::null(), [20.0, 0.5, 20.0].as_ptr(), &MATERIAL, SOLID);
+            mb3_shape_box(
+                floor,
+                core::ptr::null(),
+                [20.0, 0.5, 20.0].as_ptr(),
+                &MATERIAL,
+                SOLID,
+            );
             let crate_ = mb3_body_create(world, MB3_STATIC, &at(0.0, 5.0), 2);
-            mb3_shape_box(crate_, core::ptr::null(), [1.0, 1.0, 1.0].as_ptr(), &MATERIAL, SOLID);
+            mb3_shape_box(
+                crate_,
+                core::ptr::null(),
+                [1.0, 1.0, 1.0].as_ptr(),
+                &MATERIAL,
+                SOLID,
+            );
 
             let origin = [0.0, 5.0, 0.0];
             let down = [0.0, -10.0, 0.0];
@@ -587,7 +617,13 @@ mod tests {
             assert_eq!(unseen, 0);
 
             let loose = mb3_body_create(world, MB3_DYNAMIC, &at(10.0, 5.0), 3);
-            mb3_shape_box(loose, core::ptr::null(), [0.5, 0.5, 0.5].as_ptr(), &MATERIAL, SOLID);
+            mb3_shape_box(
+                loose,
+                core::ptr::null(),
+                [0.5, 0.5, 0.5].as_ptr(),
+                &MATERIAL,
+                SOLID,
+            );
             let mass = mb3_body_mass(loose);
             mb3_body_apply_impulse(loose, [2.0 * mass, 0.0, 0.0].as_ptr());
             let (mut linear, mut angular) = ([0.0f32; 3], [0.0f32; 3]);
