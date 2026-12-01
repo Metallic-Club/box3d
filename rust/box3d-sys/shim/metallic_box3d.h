@@ -116,6 +116,26 @@ float mb3_world_cast_mover( uint32_t world, const float origin[3], const mb3_cap
 bool mb3_world_overlap_capsule( uint32_t world, const float origin[3], const mb3_capsule* capsule,
 								mb3_accept_fn* accept, void* context );
 
+/// The nearest shape a convex shape meets moving along `translation`, the shape being the hull of `count` points (x,
+/// y, z each, relative to `origin`; 1 to 128) grown by `radius`: one point and a radius is a sphere, a box's eight
+/// corners a box. Only shapes `filter` lets the query meet (its category against their masks, their categories
+/// against its mask) and `accept` takes (every one when it is NULL) count, and the shapes it starts in are passed
+/// over, as Roblox's shape casts pass them. `hit` gets the point and normal where it meets, and the fraction of
+/// `translation` it moves first.
+bool mb3_world_cast_shape( uint32_t world, const float origin[3], const float* points, int count, float radius,
+						   const float translation[3], mb3_filter filter, mb3_accept_fn* accept, void* context,
+						   mb3_ray_hit* hit );
+/// The shapes a convex shape (as for mb3_world_cast_shape) overlaps that `filter` lets the query meet and `accept`
+/// takes, by their user data (as rays report it; a body with several shapes may come more than once): writes up to
+/// `capacity` into `out` and returns how many there are.
+int mb3_world_overlap_shape( uint32_t world, const float origin[3], const float* points, int count, float radius,
+							 mb3_filter filter, mb3_accept_fn* accept, void* context, uint64_t* out, int capacity );
+/// The shapes whose bounds may overlap the box from `lower` to `upper` (in the world's axes) that `filter` lets the
+/// query meet and `accept` takes, by their user data, as mb3_world_overlap_shape gives them. A shape's bounds are a
+/// little larger than it: test what comes back.
+int mb3_world_overlap_aabb( uint32_t world, const float lower[3], const float upper[3], mb3_filter filter,
+							mb3_accept_fn* accept, void* context, uint64_t* out, int capacity );
+
 /// A body of `type` (MB3_STATIC, ...) at `at`, carrying `user`. 0 when it could not be made.
 uint64_t mb3_body_create( uint32_t world, int type, const mb3_transform* at, uint64_t user );
 void mb3_body_destroy( uint64_t body );
@@ -206,6 +226,9 @@ float mb3_joint_measure( uint64_t joint );
 /// Pushes `body` with `force` at world point `point` (NULL: its centre of mass), and turns it with `torque` (NULL:
 /// none), both in the world's axes, waking it.
 void mb3_body_apply( uint64_t body, const float force[3], const float point[3], const float torque[3] );
+/// Changes the velocity of `body` at once by `impulse` (momentum, kg m/s, in the world's axes) at its centre of mass,
+/// waking it.
+void mb3_body_apply_impulse( uint64_t body, const float impulse[3] );
 /// The world centre of mass of `body`, and its rotational inertia about it in its own axes (diagonal x, y, z).
 void mb3_body_mass_data( uint64_t body, float center[3], float inertia[3] );
 

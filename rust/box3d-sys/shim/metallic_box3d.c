@@ -279,6 +279,108 @@ bool mb3_world_overlap_capsule( uint32_t world, const float origin[3], const mb3
 	return query.found;
 }
 
+static b3QueryFilter mb3_load_filter( mb3_filter filter )
+{
+	b3QueryFilter out = b3DefaultQueryFilter();
+	out.categoryBits = filter.category;
+	out.maskBits = filter.mask;
+	return out;
+}
+
+/// Loads `count` packed points into `out` (B3_MAX_SHAPE_CAST_POINTS long) as a proxy, or returns false when they
+/// cannot make one.
+static bool mb3_load_proxy( const float* points, int count, float radius, b3Vec3* out, b3ShapeProxy* proxy )
+{
+	if ( points == NULL || count < 1 || count > B3_MAX_SHAPE_CAST_POINTS || radius < 0.0f )
+	{
+		return false;
+	}
+	for ( int i = 0; i < count; ++i )
+	{
+		out[i] = mb3_vec( points + 3 * i );
+	}
+	proxy->points = out;
+	proxy->count = count;
+	proxy->radius = radius;
+	return true;
+}
+
+static float mb3_shape_cast_callback( b3ShapeId shapeId, b3Pos point, b3Vec3 normal, float fraction,
+									  uint64_t userMaterialId, int triangleIndex, int childIndex, void* context )
+{
+	// A shape the cast starts in: passed over, as if it were not there.
+	if ( fraction <= 0.0f )
+	{
+		return -1.0f;
+	}
+	return mb3_ray_callback( shapeId, point, normal, fraction, userMaterialId, triangleIndex, childIndex, context );
+}
+
+bool mb3_world_cast_shape( uint32_t world, const float origin[3], const float* points, int count, float radius,
+						   const float translation[3], mb3_filter filter, mb3_accept_fn* accept, void* context,
+						   mb3_ray_hit* hit )
+{
+	b3Vec3 loaded[B3_MAX_SHAPE_CAST_POINTS];
+	b3ShapeProxy proxy;
+	if ( mb3_load_proxy( points, count, radius, loaded, &proxy ) == false )
+	{
+		return false;
+	}
+	mb3_ray_context cast = { accept, context, hit, false };
+	b3World_CastShape( b3LoadWorldId( world ), mb3_vec( origin ), &proxy, mb3_vec( translation ),
+					   mb3_load_filter( filter ), mb3_shape_cast_callback, &cast );
+	return cast.found;
+}
+
+typedef struct mb3_collect_context
+{
+	mb3_accept_fn* accept;
+	void* context;
+	uint64_t* out;
+	int capacity;
+	int count;
+} mb3_collect_context;
+
+static bool mb3_collect_callback( b3ShapeId shapeId, void* context )
+{
+	mb3_collect_context* collect = context;
+	uint64_t user = mb3_user_of( shapeId );
+	if ( collect->accept != NULL && collect->accept( collect->context, user ) == false )
+	{
+		return true;
+	}
+	if ( collect->count < collect->capacity )
+	{
+		collect->out[collect->count] = user;
+	}
+	collect->count += 1;
+	return true;
+}
+
+int mb3_world_overlap_shape( uint32_t world, const float origin[3], const float* points, int count, float radius,
+							 mb3_filter filter, mb3_accept_fn* accept, void* context, uint64_t* out, int capacity )
+{
+	b3Vec3 loaded[B3_MAX_SHAPE_CAST_POINTS];
+	b3ShapeProxy proxy;
+	if ( mb3_load_proxy( points, count, radius, loaded, &proxy ) == false )
+	{
+		return 0;
+	}
+	mb3_collect_context collect = { accept, context, out, capacity, 0 };
+	b3World_OverlapShape( b3LoadWorldId( world ), mb3_vec( origin ), &proxy, mb3_load_filter( filter ),
+						  mb3_collect_callback, &collect );
+	return collect.count;
+}
+
+int mb3_world_overlap_aabb( uint32_t world, const float lower[3], const float upper[3], mb3_filter filter,
+							mb3_accept_fn* accept, void* context, uint64_t* out, int capacity )
+{
+	b3AABB box = { mb3_vec( lower ), mb3_vec( upper ) };
+	mb3_collect_context collect = { accept, context, out, capacity, 0 };
+	b3World_OverlapAABB( b3LoadWorldId( world ), box, mb3_load_filter( filter ), mb3_collect_callback, &collect );
+	return collect.count;
+}
+
 uint64_t mb3_body_create( uint32_t world, int type, const mb3_transform* at, uint64_t user )
 {
 	b3BodyDef def = b3DefaultBodyDef();
@@ -598,6 +700,11 @@ void mb3_body_apply( uint64_t body, const float force[3], const float point[3], 
 	{
 		b3Body_ApplyTorque( id, mb3_vec( torque ), true );
 	}
+}
+
+void mb3_body_apply_impulse( uint64_t body, const float impulse[3] )
+{
+	b3Body_ApplyLinearImpulseToCenter( b3LoadBodyId( body ), mb3_vec( impulse ), true );
 }
 
 void mb3_body_mass_data( uint64_t body, float center[3], float inertia[3] )

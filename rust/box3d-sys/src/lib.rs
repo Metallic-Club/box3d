@@ -297,6 +297,52 @@ unsafe extern "C" {
     pub fn mb3_body_apply(body: u64, force: *const f32, point: *const f32, torque: *const f32);
     /// The world centre of mass of `body`, and its rotational inertia about it in its own axes (x, y, z).
     pub fn mb3_body_mass_data(body: u64, center: *mut f32, inertia: *mut f32);
+    /// Changes the velocity of `body` at once by `impulse` (kg m/s, in the world's axes) at its centre of mass, waking
+    /// it.
+    pub fn mb3_body_apply_impulse(body: u64, impulse: *const f32);
+
+    /// The nearest shape a convex shape meets moving along `translation`: the hull of `count` points (x, y, z each,
+    /// relative to `origin`; 1 to 128) grown by `radius`. Only shapes `filter` lets the query meet and `accept` takes
+    /// count, and shapes the cast starts in are passed over. Fills `hit` and returns whether there was one.
+    pub fn mb3_world_cast_shape(
+        world: u32,
+        origin: *const f32,
+        points: *const f32,
+        count: c_int,
+        radius: f32,
+        translation: *const f32,
+        filter: mb3_filter,
+        accept: Option<mb3_accept_fn>,
+        context: *mut c_void,
+        hit: *mut mb3_ray_hit,
+    ) -> bool;
+    /// The user data of the shapes a convex shape (as for [`mb3_world_cast_shape`]) overlaps that `filter` lets the
+    /// query meet and `accept` takes: writes up to `capacity` into `out` and returns how many there are. A body with
+    /// several shapes may come more than once.
+    pub fn mb3_world_overlap_shape(
+        world: u32,
+        origin: *const f32,
+        points: *const f32,
+        count: c_int,
+        radius: f32,
+        filter: mb3_filter,
+        accept: Option<mb3_accept_fn>,
+        context: *mut c_void,
+        out: *mut u64,
+        capacity: c_int,
+    ) -> c_int;
+    /// The user data of the shapes whose bounds may overlap the box from `lower` to `upper`, as
+    /// [`mb3_world_overlap_shape`] gives them. A shape's bounds are a little larger than it.
+    pub fn mb3_world_overlap_aabb(
+        world: u32,
+        lower: *const f32,
+        upper: *const f32,
+        filter: mb3_filter,
+        accept: Option<mb3_accept_fn>,
+        context: *mut c_void,
+        out: *mut u64,
+        capacity: c_int,
+    ) -> c_int;
 }
 
 #[cfg(test)]
@@ -418,6 +464,135 @@ mod tests {
                 Some(not_the_wall),
                 core::ptr::null_mut(),
             ));
+            mb3_world_destroy(world);
+        }
+    }
+
+    /// A sphere and a box cast down onto a floor stop on it, past a box they start in; shapes overlap what they are
+    /// in, and the bounds query finds what is near; an impulse sets a loose box moving.
+    #[test]
+    fn shapes_cast_and_overlap_and_impulses_push() {
+        let _worlds = WORLDS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        const QUERY: mb3_filter = mb3_filter {
+            category: MB3_QUERY_BIT,
+            mask: !MB3_QUERY_BIT,
+        };
+        unsafe extern "C" fn not_the_crate(_: *mut c_void, user: u64) -> bool {
+            user != 2
+        }
+        unsafe {
+            let world = mb3_world_create([0.0, 0.0, 0.0].as_ptr(), 1);
+            // The floor's top at y = 0; a crate from y = 4 to 6 the casts start in.
+            let floor = mb3_body_create(world, MB3_STATIC, &at(0.0, -0.5), 1);
+            mb3_shape_box(floor, core::ptr::null(), [20.0, 0.5, 20.0].as_ptr(), &MATERIAL, SOLID);
+            let crate_ = mb3_body_create(world, MB3_STATIC, &at(0.0, 5.0), 2);
+            mb3_shape_box(crate_, core::ptr::null(), [1.0, 1.0, 1.0].as_ptr(), &MATERIAL, SOLID);
+
+            let origin = [0.0, 5.0, 0.0];
+            let down = [0.0, -10.0, 0.0];
+            let mut hit = mb3_ray_hit::default();
+            let centre = [0.0f32, 0.0, 0.0];
+            let sphere = mb3_world_cast_shape(
+                world,
+                origin.as_ptr(),
+                centre.as_ptr(),
+                1,
+                0.5,
+                down.as_ptr(),
+                QUERY,
+                None,
+                core::ptr::null_mut(),
+                &mut hit,
+            );
+            assert!(sphere);
+            assert_eq!(hit.user, 1, "the crate it starts in is passed over");
+            assert!((hit.fraction * 10.0 - 4.5).abs() < 0.02, "{hit:?}");
+            assert!(hit.normal[1] > 0.99, "{hit:?}");
+            // A box half a metre tall stops with its bottom on the floor.
+            let mut corners = [0.0f32; 24];
+            for (i, corner) in corners.chunks_mut(3).enumerate() {
+                corner[0] = if i & 1 == 0 { -0.5 } else { 0.5 };
+                corner[1] = if i & 2 == 0 { -0.25 } else { 0.25 };
+                corner[2] = if i & 4 == 0 { -0.5 } else { 0.5 };
+            }
+            let block = mb3_world_cast_shape(
+                world,
+                origin.as_ptr(),
+                corners.as_ptr(),
+                8,
+                0.0,
+                down.as_ptr(),
+                QUERY,
+                None,
+                core::ptr::null_mut(),
+                &mut hit,
+            );
+            assert!(block);
+            assert!((hit.fraction * 10.0 - 4.75).abs() < 0.02, "{hit:?}");
+
+            let mut found = [0u64; 4];
+            let inside = mb3_world_overlap_shape(
+                world,
+                origin.as_ptr(),
+                centre.as_ptr(),
+                1,
+                0.5,
+                QUERY,
+                None,
+                core::ptr::null_mut(),
+                found.as_mut_ptr(),
+                4,
+            );
+            assert_eq!((inside, found[0]), (1, 2));
+            let skipped = mb3_world_overlap_shape(
+                world,
+                origin.as_ptr(),
+                centre.as_ptr(),
+                1,
+                0.5,
+                QUERY,
+                Some(not_the_crate),
+                core::ptr::null_mut(),
+                found.as_mut_ptr(),
+                4,
+            );
+            assert_eq!(skipped, 0);
+            let near = mb3_world_overlap_aabb(
+                world,
+                [-0.5, 3.5, -0.5].as_ptr(),
+                [0.5, 4.5, 0.5].as_ptr(),
+                QUERY,
+                None,
+                core::ptr::null_mut(),
+                found.as_mut_ptr(),
+                4,
+            );
+            assert_eq!((near, found[0]), (1, 2));
+            // A shape whose mask lacks the query's category is never found.
+            let unseen = mb3_world_overlap_aabb(
+                world,
+                [-0.5, 3.5, -0.5].as_ptr(),
+                [0.5, 4.5, 0.5].as_ptr(),
+                mb3_filter {
+                    category: 1 << 62,
+                    mask: !0,
+                },
+                None,
+                core::ptr::null_mut(),
+                found.as_mut_ptr(),
+                4,
+            );
+            assert_eq!(unseen, 0);
+
+            let loose = mb3_body_create(world, MB3_DYNAMIC, &at(10.0, 5.0), 3);
+            mb3_shape_box(loose, core::ptr::null(), [0.5, 0.5, 0.5].as_ptr(), &MATERIAL, SOLID);
+            let mass = mb3_body_mass(loose);
+            mb3_body_apply_impulse(loose, [2.0 * mass, 0.0, 0.0].as_ptr());
+            let (mut linear, mut angular) = ([0.0f32; 3], [0.0f32; 3]);
+            mb3_body_velocity(loose, linear.as_mut_ptr(), angular.as_mut_ptr());
+            assert!((linear[0] - 2.0).abs() < 1e-4, "{linear:?}");
             mb3_world_destroy(world);
         }
     }
