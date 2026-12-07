@@ -511,6 +511,44 @@ uint64_t mb3_shape_hull( uint64_t body, const mb3_transform* local, const float*
 	return shape;
 }
 
+void* mb3_mesh_create( const float* points, int point_count, const int32_t* indices, int triangle_count, float weld )
+{
+	if ( points == NULL || indices == NULL || point_count < 3 || triangle_count < 1 )
+	{
+		return NULL;
+	}
+	b3MeshDef def = { 0 };
+	// b3Vec3 is three floats, as the points are given.
+	def.vertices = (b3Vec3*)points;
+	def.indices = (int32_t*)indices;
+	def.vertexCount = point_count;
+	def.triangleCount = triangle_count;
+	def.weldVertices = weld > 0.0f;
+	def.weldTolerance = weld;
+	def.identifyEdges = true;
+	return b3CreateMesh( &def, NULL, 0 );
+}
+
+void mb3_mesh_destroy( void* mesh )
+{
+	if ( mesh != NULL )
+	{
+		b3DestroyMesh( (b3MeshData*)mesh );
+	}
+}
+
+uint64_t mb3_shape_mesh( uint64_t body, const void* mesh, const float scale[3], const mb3_material* material,
+						 mb3_filter filter )
+{
+	if ( mesh == NULL )
+	{
+		return 0;
+	}
+	b3ShapeDef def = mb3_shape_def( material, filter );
+	b3Vec3 s = { scale[0], scale[1], scale[2] };
+	return b3StoreShapeId( b3CreateMeshShape( b3LoadBodyId( body ), &def, (const b3MeshData*)mesh, s ) );
+}
+
 void mb3_shape_set_user( uint64_t shape, uint64_t user )
 {
 	b3Shape_SetUserData( b3LoadShapeId( shape ), (void*)(uintptr_t)user );

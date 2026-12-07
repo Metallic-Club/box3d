@@ -155,6 +155,16 @@ uint64_t mb3_shape_sphere( uint64_t body, const mb3_transform* local, float radi
 						   mb3_filter filter );
 uint64_t mb3_shape_hull( uint64_t body, const mb3_transform* local, const float* points, int count,
 						 const mb3_material* material, mb3_filter filter );
+/// A triangle mesh for mb3_shape_mesh: `point_count` points (x, y, z each) and `triangle_count` triangles, three
+/// indices into the points each, wound counter-clockwise seen from outside (a mesh collides on its front only). Points
+/// within `weld` of one another are made one (0: none). NULL when it could not be made. Shapes keep using it, so it is
+/// destroyed only once no shape has it.
+void* mb3_mesh_create( const float* points, int point_count, const int32_t* indices, int triangle_count, float weld );
+void mb3_mesh_destroy( void* mesh );
+/// A shape on `body` that is `mesh` stretched by `scale` along the body's axes. Box3D collides a mesh only with spheres,
+/// capsules and hulls, and only on static bodies. 0 when it could not be made.
+uint64_t mb3_shape_mesh( uint64_t body, const void* mesh, const float scale[3], const mb3_material* material,
+						 mb3_filter filter );
 /// The mass of `body`, from its shapes' densities.
 float mb3_body_mass( uint64_t body );
 /// Gives `shape` user data of its own (not 0), which rays report in place of its body's: one of several shapes on a body.

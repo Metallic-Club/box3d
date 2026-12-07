@@ -280,6 +280,28 @@ unsafe extern "C" {
         material: *const mb3_material,
         filter: mb3_filter,
     ) -> u64;
+    /// A triangle mesh for [`mb3_shape_mesh`]: `point_count` points (x, y, z each) and `triangle_count` triangles of
+    /// three indices each, wound counter-clockwise seen from outside (a mesh collides on its front only). Points within
+    /// `weld` of one another are made one (0: none). Null when it could not be made. Box3D copies the input; the mesh
+    /// must outlive every shape made from it.
+    pub fn mb3_mesh_create(
+        points: *const f32,
+        point_count: c_int,
+        indices: *const i32,
+        triangle_count: c_int,
+        weld: f32,
+    ) -> *mut c_void;
+    /// Frees a mesh from [`mb3_mesh_create`] (null is ignored). No shape may still use it.
+    pub fn mb3_mesh_destroy(mesh: *mut c_void);
+    /// A shape on `body` that is `mesh` stretched by `scale` (3 floats) along the body's axes. Box3D collides a mesh
+    /// only with spheres, capsules and hulls, and only on static bodies. 0 when it could not be made.
+    pub fn mb3_shape_mesh(
+        body: u64,
+        mesh: *const c_void,
+        scale: *const f32,
+        material: *const mb3_material,
+        filter: mb3_filter,
+    ) -> u64;
     /// Gives `shape` user data of its own (not 0), which rays report in place of its body's.
     pub fn mb3_shape_set_user(shape: u64, user: u64);
     /// Destroys `shape`, updating its body's mass.
@@ -865,6 +887,57 @@ mod tests {
             assert!(height(free) > 5.0, "{}", height(free));
             mb3_joint_destroy(joint);
             mb3_world_destroy(world);
+        }
+    }
+
+    /// A static triangle mesh (a cube, scaled to a 4 by 1 by 4 slab) holds a box and a ball dropped on it, at its top.
+    #[test]
+    fn a_static_mesh_holds_what_falls_on_it() {
+        let _worlds = WORLDS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut points = std::vec::Vec::new();
+        for i in 0..8 {
+            let pick = |bit: i32| if i & bit == 0 { -0.5f32 } else { 0.5 };
+            points.extend([pick(1), pick(2), pick(4)]);
+        }
+        let mut indices: std::vec::Vec<i32> = std::vec::Vec::new();
+        // Each face as two triangles, wound counter-clockwise seen from outside.
+        for face in [
+            [1, 3, 7, 5],
+            [0, 4, 6, 2],
+            [2, 6, 7, 3],
+            [0, 1, 5, 4],
+            [4, 5, 7, 6],
+            [0, 2, 3, 1],
+        ] {
+            indices.extend([face[0], face[1], face[2], face[0], face[2], face[3]]);
+        }
+        unsafe {
+            let mesh = mb3_mesh_create(points.as_ptr(), 8, indices.as_ptr(), 12, 0.0);
+            assert!(!mesh.is_null());
+            let world = mb3_world_create([0.0, -9.81, 0.0].as_ptr(), 1);
+            let slab = mb3_body_create(world, MB3_STATIC, &at(0.0, 0.0), 1);
+            assert_ne!(
+                mb3_shape_mesh(slab, mesh, [4.0, 1.0, 4.0].as_ptr(), &MATERIAL, SOLID),
+                0
+            );
+            let block = mb3_body_create(world, MB3_DYNAMIC, &at(-1.0, 3.0), 2);
+            mb3_shape_box(
+                block,
+                core::ptr::null(),
+                [0.5, 0.5, 0.5].as_ptr(),
+                &MATERIAL,
+                SOLID,
+            );
+            let ball = mb3_body_create(world, MB3_DYNAMIC, &at(1.0, 3.0), 3);
+            mb3_shape_sphere(ball, core::ptr::null(), 0.5, &MATERIAL, SOLID);
+            settle(world);
+            // The slab's top is at 0.5; each rests half a unit above it.
+            assert!((height(block) - 1.0).abs() < 0.05, "{}", height(block));
+            assert!((height(ball) - 1.0).abs() < 0.05, "{}", height(ball));
+            mb3_world_destroy(world);
+            mb3_mesh_destroy(mesh);
         }
     }
 }
