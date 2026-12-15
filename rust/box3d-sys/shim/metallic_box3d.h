@@ -74,6 +74,9 @@ enum
 uint32_t mb3_world_create( const float gravity[3], uint32_t workers );
 void mb3_world_destroy( uint32_t world );
 void mb3_world_set_gravity( uint32_t world, const float gravity[3] );
+/// How hard and how fast overlapping shapes are pushed apart: the contact stiffness in cycles per second, its damping
+/// ratio, and the most speed the push-out gives them (Box3D's defaults are 30, 10 and 3 m/s).
+void mb3_world_set_contact_tuning( uint32_t world, float hertz, float damping_ratio, float push_speed );
 void mb3_world_step( uint32_t world, float dt, int sub_steps );
 /// The bodies that moved in the last step: copies up to `capacity` into `out` and returns how many there are.
 int mb3_world_moves( uint32_t world, mb3_move* out, int capacity );

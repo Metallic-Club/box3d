@@ -85,6 +85,11 @@ void mb3_world_set_gravity( uint32_t world, const float gravity[3] )
 	b3World_SetGravity( b3LoadWorldId( world ), mb3_vec( gravity ) );
 }
 
+void mb3_world_set_contact_tuning( uint32_t world, float hertz, float damping_ratio, float push_speed )
+{
+	b3World_SetContactTuning( b3LoadWorldId( world ), hertz, damping_ratio, push_speed );
+}
+
 void mb3_world_step( uint32_t world, float dt, int sub_steps )
 {
 	b3World_Step( b3LoadWorldId( world ), dt, sub_steps );

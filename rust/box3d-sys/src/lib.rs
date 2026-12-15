@@ -188,6 +188,9 @@ unsafe extern "C" {
     pub fn mb3_world_destroy(world: u32);
     /// Sets `world`'s gravity.
     pub fn mb3_world_set_gravity(world: u32, gravity: *const f32);
+    /// How hard and how fast overlapping shapes are pushed apart: the contact stiffness in cycles per second, its
+    /// damping ratio, and the most speed the push-out gives them (Box3D's defaults: 30, 10 and 3 m/s).
+    pub fn mb3_world_set_contact_tuning(world: u32, hertz: f32, damping_ratio: f32, push_speed: f32);
     /// Advances `world` by `dt` seconds in `sub_steps` sub-steps.
     pub fn mb3_world_step(world: u32, dt: f32, sub_steps: c_int);
     /// The bodies that moved in the last step: copies up to `capacity` into `out`, returns how many there are.
