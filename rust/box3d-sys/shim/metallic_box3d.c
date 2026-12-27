@@ -756,6 +756,28 @@ void mb3_body_apply_impulse( uint64_t body, const float impulse[3] )
 	b3Body_ApplyLinearImpulseToCenter( b3LoadBodyId( body ), mb3_vec( impulse ), true );
 }
 
+void mb3_body_steady( uint64_t body, float inertia )
+{
+	b3BodyId id = b3LoadBodyId( body );
+	if ( b3Body_IsValid( id ) == false )
+	{
+		return;
+	}
+	b3Body_ApplyMassFromShapes( id );
+	b3MassData data = b3Body_GetMassData( id );
+	float least = b3MinFloat( data.inertia.cx.x, b3MinFloat( data.inertia.cy.y, data.inertia.cz.z ) );
+	if ( data.mass <= 0.0f || inertia <= least )
+	{
+		return;
+	}
+	// The same about every axis more, which leaves its axes as they are.
+	float more = inertia - least;
+	data.inertia.cx.x += more;
+	data.inertia.cy.y += more;
+	data.inertia.cz.z += more;
+	b3Body_SetMassData( id, data );
+}
+
 void mb3_body_mass_data( uint64_t body, float center[3], float inertia[3] )
 {
 	b3BodyId id = b3LoadBodyId( body );

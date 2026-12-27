@@ -249,6 +249,9 @@ void mb3_body_apply( uint64_t body, const float force[3], const float point[3], 
 /// Changes the velocity of `body` at once by `impulse` (momentum, kg m/s, in the world's axes) at its centre of mass,
 /// waking it.
 void mb3_body_apply_impulse( uint64_t body, const float impulse[3] );
+/// Gives `body` its shapes' mass, and a rotational inertia of at least `inertia` about each axis (0: its shapes'): a light
+/// body jointed between heavy ones is too much for the solver otherwise, and shakes. A body that is gone is passed over.
+void mb3_body_steady( uint64_t body, float inertia );
 /// The world centre of mass of `body`, and its rotational inertia about it in its own axes (diagonal x, y, z).
 void mb3_body_mass_data( uint64_t body, float center[3], float inertia[3] );
 /// The inverse of `body`'s inertia about its centre of mass, in the world's axes, by columns: the change of its turning

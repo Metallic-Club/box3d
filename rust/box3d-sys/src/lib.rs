@@ -334,6 +334,10 @@ unsafe extern "C" {
     /// Pushes `body` with `force` at world `point` (null: its centre of mass) and turns it with `torque` (null: none),
     /// in the world's axes, waking it.
     pub fn mb3_body_apply(body: u64, force: *const f32, point: *const f32, torque: *const f32);
+    /// Gives `body` its shapes' mass, and a rotational inertia of at least `inertia` about each axis (0: its shapes'): a
+    /// light body jointed between heavy ones is too much for the solver otherwise, and shakes. A body that is gone is
+    /// passed over.
+    pub fn mb3_body_steady(body: u64, inertia: f32);
     /// The world centre of mass of `body`, and its rotational inertia about it in its own axes (x, y, z).
     pub fn mb3_body_mass_data(body: u64, center: *mut f32, inertia: *mut f32);
     /// The inverse of `body`'s inertia about its centre of mass, in the world's axes, by columns (9 numbers): the change
@@ -897,6 +901,17 @@ mod tests {
                 (center[0] - 10.0).abs() < 1e-4 && inertia[0] > 0.0,
                 "{center:?} {inertia:?}"
             );
+            // It turns as something heavier until told otherwise, and weighs the same.
+            let (own, mass) = (inertia, mb3_body_mass(free));
+            for (least, expected) in [(own[0] * 3.0, own[0] * 3.0), (0.0, own[0])] {
+                mb3_body_steady(free, least);
+                mb3_body_mass_data(free, center.as_mut_ptr(), inertia.as_mut_ptr());
+                assert!(
+                    (inertia[1] / expected - 1.0).abs() < 1e-3,
+                    "{inertia:?} for {expected}"
+                );
+                assert_eq!(mb3_body_mass(free), mass);
+            }
             mb3_body_apply(
                 free,
                 [0.0, 50_000.0, 0.0].as_ptr(),
