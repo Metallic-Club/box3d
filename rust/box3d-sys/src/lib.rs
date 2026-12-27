@@ -9,7 +9,7 @@
 #![no_std]
 #![allow(non_camel_case_types)]
 
-use core::ffi::{c_int, c_void};
+use core::ffi::{c_char, c_int, c_void};
 
 /// A position and rotation: `q` is a unit quaternion (x, y, z, w).
 #[repr(C)]
@@ -181,7 +181,16 @@ pub struct mb3_joint {
     pub lock: [bool; 4],
 }
 
+/// Told of a failed check just before the program stops: what was checked, and where. Returns nonzero to stop.
+pub type mb3_assert_fcn =
+    unsafe extern "C" fn(condition: *const c_char, file: *const c_char, line: c_int) -> c_int;
+
+/// Told of what Box3D has to say: invalid input, a body that had to be stopped.
+pub type mb3_log_fcn = unsafe extern "C" fn(message: *const c_char);
+
 unsafe extern "C" {
+    /// Sends Box3D's failed checks and messages, of every world, to these, called on whichever thread they come from.
+    pub fn mb3_set_handlers(assert_fcn: mb3_assert_fcn, log_fcn: mb3_log_fcn);
     /// A world with `gravity`, stepped on `workers` threads (1: the caller's alone). 0 when it could not be made.
     pub fn mb3_world_create(gravity: *const f32, workers: u32) -> u32;
     /// Destroys `world` and everything in it.
@@ -190,7 +199,12 @@ unsafe extern "C" {
     pub fn mb3_world_set_gravity(world: u32, gravity: *const f32);
     /// How hard and how fast overlapping shapes are pushed apart: the contact stiffness in cycles per second, its
     /// damping ratio, and the most speed the push-out gives them (Box3D's defaults: 30, 10 and 3 m/s).
-    pub fn mb3_world_set_contact_tuning(world: u32, hertz: f32, damping_ratio: f32, push_speed: f32);
+    pub fn mb3_world_set_contact_tuning(
+        world: u32,
+        hertz: f32,
+        damping_ratio: f32,
+        push_speed: f32,
+    );
     /// Advances `world` by `dt` seconds in `sub_steps` sub-steps.
     pub fn mb3_world_step(world: u32, dt: f32, sub_steps: c_int);
     /// The bodies that moved in the last step: copies up to `capacity` into `out`, returns how many there are.
@@ -322,6 +336,9 @@ unsafe extern "C" {
     pub fn mb3_body_apply(body: u64, force: *const f32, point: *const f32, torque: *const f32);
     /// The world centre of mass of `body`, and its rotational inertia about it in its own axes (x, y, z).
     pub fn mb3_body_mass_data(body: u64, center: *mut f32, inertia: *mut f32);
+    /// The inverse of `body`'s inertia about its centre of mass, in the world's axes, by columns (9 numbers): the change
+    /// of its turning speed a torque makes in a second. All zero for a body no torque turns.
+    pub fn mb3_body_inverse_inertia(body: u64, out: *mut f32);
     /// Changes the velocity of `body` at once by `impulse` (kg m/s, in the world's axes) at its centre of mass, waking
     /// it.
     pub fn mb3_body_apply_impulse(body: u64, impulse: *const f32);

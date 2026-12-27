@@ -153,11 +153,23 @@ static void b3IntegrateVelocitiesTask( b3SolverBlock block, b3StepContext* conte
 				omega2 = b3Sub( omega2, b3Solve3( J, b ) );
 			}
 
-			w = b3RotateVector( q, omega2 );
+			// Metallic: a body turning so fast that the products above overflow goes without gyroscopic torque.
+			b3Vec3 turned = b3RotateVector( q, omega2 );
+			if ( b3IsValidVec3( turned ) )
+			{
+				w = turned;
+			}
 		}
 
-		state->linearVelocity = v;
-		state->angularVelocity = w;
+		// Metallic: a push too large for a float leaves the body going as it did (its velocity here is always valid).
+		if ( b3IsValidVec3( v ) )
+		{
+			state->linearVelocity = v;
+		}
+		if ( b3IsValidVec3( w ) )
+		{
+			state->angularVelocity = w;
+		}
 	}
 
 	b3TracyCZoneEnd( integrate_velocity );
@@ -182,6 +194,13 @@ static void b3IntegratePositionsTask( b3SolverBlock block, b3StepContext* contex
 
 		b3Vec3 v = state->linearVelocity;
 		b3Vec3 w = state->angularVelocity;
+
+		// Metallic: a body the constraints left with no valid velocity stops, rather than ending the program.
+		if ( b3IsValidVec3( v ) == false || b3IsValidVec3( w ) == false )
+		{
+			v = b3Vec3_zero;
+			w = b3Vec3_zero;
+		}
 
 		// Clamp to max linear speed
 		if ( b3Dot( v, v ) > maxLinearSpeedSquared )
@@ -712,6 +731,13 @@ static void b3FinalizeBodiesTask( int startIndex, int endIndex, int workerIndex,
 		{
 			const char* name = b3FindNameWithDefault( &world->names, bodies[sim->bodyId].nameId, "NULL" );
 			b3Log( "unstable: %s", name );
+
+			// Metallic: it stops where it is, rather than ending the program.
+			v = b3Vec3_zero;
+			w = b3Vec3_zero;
+			localOmega = b3Vec3_zero;
+			state->linearVelocity = v;
+			state->angularVelocity = w;
 		}
 
 		B3_ASSERT( b3IsValidVec3( v ) );

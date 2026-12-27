@@ -70,6 +70,13 @@ enum
 	MB3_DYNAMIC = 2,
 };
 
+/// Told of a failed check just before the program stops: what was checked, and where. Returns nonzero to stop.
+typedef int mb3_assert_fcn( const char* condition, const char* file, int line );
+/// Told of what Box3D has to say: invalid input, a body that had to be stopped.
+typedef void mb3_log_fcn( const char* message );
+/// Sends Box3D's failed checks and messages, of every world, to these, called on whichever thread they come from.
+void mb3_set_handlers( mb3_assert_fcn* assert_fcn, mb3_log_fcn* log_fcn );
+
 /// A world with `gravity`, stepped on `workers` threads (1: on the caller's alone). 0 when it could not be made.
 uint32_t mb3_world_create( const float gravity[3], uint32_t workers );
 void mb3_world_destroy( uint32_t world );
@@ -244,6 +251,9 @@ void mb3_body_apply( uint64_t body, const float force[3], const float point[3], 
 void mb3_body_apply_impulse( uint64_t body, const float impulse[3] );
 /// The world centre of mass of `body`, and its rotational inertia about it in its own axes (diagonal x, y, z).
 void mb3_body_mass_data( uint64_t body, float center[3], float inertia[3] );
+/// The inverse of `body`'s inertia about its centre of mass, in the world's axes, by columns: the change of its turning
+/// speed a torque makes in a second. All zero for a body no torque turns.
+void mb3_body_inverse_inertia( uint64_t body, float out[9] );
 
 #ifdef __cplusplus
 }

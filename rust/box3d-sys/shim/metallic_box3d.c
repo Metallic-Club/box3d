@@ -65,6 +65,12 @@ static void mb3_store_transform( b3WorldTransform t, mb3_transform* out )
 	out->q[3] = t.q.s;
 }
 
+void mb3_set_handlers( mb3_assert_fcn* assert_fcn, mb3_log_fcn* log_fcn )
+{
+	b3SetAssertFcn( assert_fcn );
+	b3SetLogFcn( log_fcn );
+}
+
 uint32_t mb3_world_create( const float gravity[3], uint32_t workers )
 {
 	b3WorldDef def = b3DefaultWorldDef();
@@ -761,4 +767,12 @@ void mb3_body_mass_data( uint64_t body, float center[3], float inertia[3] )
 	inertia[0] = data.inertia.cx.x;
 	inertia[1] = data.inertia.cy.y;
 	inertia[2] = data.inertia.cz.z;
+}
+
+void mb3_body_inverse_inertia( uint64_t body, float out[9] )
+{
+	b3Matrix3 inverse = b3Body_GetWorldInverseRotationalInertia( b3LoadBodyId( body ) );
+	memcpy( out + 0, &inverse.cx, 3 * sizeof( float ) );
+	memcpy( out + 3, &inverse.cy, 3 * sizeof( float ) );
+	memcpy( out + 6, &inverse.cz, 3 * sizeof( float ) );
 }
