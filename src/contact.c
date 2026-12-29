@@ -479,6 +479,100 @@ void b3DestroyContact( b3World* world, b3Contact* contact, bool wakeBodies )
 	}
 }
 
+// How far a contact's normal may lean along a cylinder's axis and still be its curved side's: past this its flat end is
+// what touches (sine of 30 degrees).
+#define B3_ROUND_MAX_LEAN 0.5f
+
+bool b3MakeRoundManifold( b3LocalManifold* manifold, b3Vec3 axis, float radius )
+{
+	if ( manifold->pointCount == 0 )
+	{
+		// The hull is inside the capsule, and finds the same in less work than being sure of it here.
+		return false;
+	}
+
+	b3Vec3 normal = manifold->normal;
+	float lean = b3Dot( normal, axis );
+	if ( b3AbsFloat( lean ) > B3_ROUND_MAX_LEAN )
+	{
+		return false;
+	}
+
+	// The rim's lowest point is straight out from the axis, where a capsule's is straight against the normal. The
+	// difference makes this the true separation along the normal, so a cylinder that clears it is not touching.
+	float cosLean = sqrtf( 1.0f - lean * lean );
+	float lift = radius * ( 1.0f - cosLean );
+	b3Vec3 down = b3MulSV( 1.0f / cosLean, b3MulSub( b3MulSV( lean, axis ), 1.0f, normal ) );
+	b3Vec3 shift = b3MulSV( radius, b3Add( down, normal ) );
+	int count = 0;
+	for ( int i = 0; i < manifold->pointCount; ++i )
+	{
+		b3LocalManifoldPoint point = manifold->points[i];
+		point.separation += lift;
+		if ( point.separation <= B3_SPECULATIVE_DISTANCE )
+		{
+			point.point = b3Add( point.point, shift );
+			manifold->points[count++] = point;
+		}
+	}
+	manifold->pointCount = count;
+	return true;
+}
+
+static b3Vec3 b3RoundAxis( const b3Capsule* round )
+{
+	return b3Normalize( b3Sub( round->center2, round->center1 ) );
+}
+
+// Two hulls of which at least one is a cylinder. False when no curved side touches.
+static bool b3CollideRound( b3LocalManifold* manifold, int capacity, const b3Shape* shapeA, const b3Shape* shapeB,
+							b3Transform transformBtoA )
+{
+	bool roundA = shapeA->round.radius > 0.0f;
+	bool roundB = shapeB->round.radius > 0.0f;
+	b3SimplexCache cache = { 0 };
+
+	if ( roundA && roundB )
+	{
+		b3Vec3 axisA = b3RoundAxis( &shapeA->round );
+		b3CollideCapsules( manifold, capacity, &shapeA->round, &shapeB->round, transformBtoA );
+		if ( manifold->pointCount > 0 && b3AbsFloat( b3Dot( manifold->normal, axisA ) ) <= B3_ROUND_MAX_LEAN )
+		{
+			// The normal points away from A.
+			manifold->normal = b3Neg( manifold->normal );
+			b3MakeRoundManifold( manifold, axisA, shapeA->round.radius );
+			manifold->normal = b3Neg( manifold->normal );
+			if ( b3MakeRoundManifold( manifold, b3RotateVector( transformBtoA.q, b3RoundAxis( &shapeB->round ) ),
+									  shapeB->round.radius ) )
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	if ( roundB )
+	{
+		b3CollideHullAndCapsule( manifold, capacity, shapeA->hull, &shapeB->round, transformBtoA, &cache );
+		return b3MakeRoundManifold( manifold, b3RotateVector( transformBtoA.q, b3RoundAxis( &shapeB->round ) ),
+									shapeB->round.radius );
+	}
+
+	// The cylinder is A: found in B's frame, with B first, then turned about.
+	b3CollideHullAndCapsule( manifold, capacity, shapeB->hull, &shapeA->round, b3InvertTransform( transformBtoA ), &cache );
+	b3Vec3 axis = b3InvRotateVector( transformBtoA.q, b3RoundAxis( &shapeA->round ) );
+	if ( b3MakeRoundManifold( manifold, axis, shapeA->round.radius ) == false )
+	{
+		return false;
+	}
+	manifold->normal = b3Neg( b3RotateVector( transformBtoA.q, manifold->normal ) );
+	for ( int i = 0; i < manifold->pointCount; ++i )
+	{
+		manifold->points[i].point = b3TransformPoint( transformBtoA, manifold->points[i].point );
+	}
+	return true;
+}
+
 static bool b3ComputeConvexManifold( b3World* world, int workerIndex, b3Contact* contact, const b3Shape* shapeA,
 									 b3WorldTransform xfA, const b3Shape* shapeB, b3WorldTransform xfB, b3Arena arena )
 {
@@ -529,10 +623,16 @@ static bool b3ComputeConvexManifold( b3World* world, int workerIndex, b3Contact*
 		else
 		{
 			B3_ASSERT( typeB == b3_hullShape );
-			b3CollideHullsAtWidth( &geomManifold, pointCapacity, shapeA->hull, shapeB->hull, transformBtoA, &cache->satCache,
-								   world->simdWidth );
-			world->taskContexts.data[workerIndex].satCallCount += 1;
-			world->taskContexts.data[workerIndex].satCacheHitCount += cache->satCache.hit;
+			bool round = ( shapeA->round.radius > 0.0f || shapeB->round.radius > 0.0f ) &&
+						 b3CollideRound( &geomManifold, pointCapacity, shapeA, shapeB, transformBtoA );
+			if ( round == false )
+			{
+				geomManifold.pointCount = 0;
+				b3CollideHullsAtWidth( &geomManifold, pointCapacity, shapeA->hull, shapeB->hull, transformBtoA, &cache->satCache,
+									   world->simdWidth );
+				world->taskContexts.data[workerIndex].satCallCount += 1;
+				world->taskContexts.data[workerIndex].satCacheHitCount += cache->satCache.hit;
+			}
 		}
 	}
 

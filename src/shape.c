@@ -171,6 +171,7 @@ static b3Shape* b3CreateShapeInternal( b3World* world, b3Body* body, b3WorldTran
 	shape->filter = def->filter;
 	shape->userData = def->userData;
 	shape->userShape = NULL;
+	shape->round = (b3Capsule){ 0 };
 	shape->flags = 0;
 	shape->flags |= def->enableSensorEvents ? b3_enableSensorEvents : 0;
 	shape->flags |= def->enableContactEvents ? b3_enableContactEvents : 0;
@@ -1257,6 +1258,14 @@ float b3Shape_GetDensity( b3ShapeId shapeId )
 	b3World* world = b3GetWorld( shapeId.world0 );
 	b3Shape* shape = b3GetShape( world, shapeId );
 	return shape->density;
+}
+
+void b3Shape_SetRound( b3ShapeId shapeId, b3Capsule round )
+{
+	b3World* world = b3GetWorld( shapeId.world0 );
+	b3Shape* shape = b3GetShape( world, shapeId );
+	B3_ASSERT( shape->type == b3_hullShape );
+	shape->round = round;
 }
 
 void b3Shape_SetFriction( b3ShapeId shapeId, float friction )

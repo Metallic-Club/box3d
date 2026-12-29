@@ -1362,6 +1362,20 @@ static int b3CollideMeshTriangles( b3Cluster** clustersOut, const b3Shape* shape
 				break;
 
 			case b3_hullShape:
+				if ( shapeB->round.radius > 0.0f )
+				{
+					// A cylinder's curved side, as a capsule's.
+					b3SimplexCache roundCache = { 0 };
+					b3Vec3 axis = b3Normalize( b3Sub( shapeB->round.center2, shapeB->round.center1 ) );
+					b3CollideTriangleAndCapsule( manifold, pointCapacity, vertices, &shapeB->round, &roundCache );
+					if ( b3MakeRoundManifold( manifold, axis, shapeB->round.radius ) )
+					{
+						break;
+					}
+					manifold->pointCount = 0;
+					manifold->feature = b3_featureNone;
+				}
+
 				// Cached edge contact is dangerous at high speed because the hull can rotate around
 				// the edge and tunnel through the triangle.
 				if ( isFast && cache->satCache.type == b3_edgePairAxis )

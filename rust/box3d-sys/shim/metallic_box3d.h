@@ -165,6 +165,9 @@ uint64_t mb3_shape_sphere( uint64_t body, const mb3_transform* local, float radi
 						   mb3_filter filter );
 uint64_t mb3_shape_hull( uint64_t body, const mb3_transform* local, const float* points, int count,
 						 const mb3_material* material, mb3_filter filter );
+/// Says the hull `shape` stands for a cylinder along the X of `local`, `half_length` to each side: it rolls on its curved
+/// side as a true one does, whatever its number of facets.
+void mb3_shape_set_round( uint64_t shape, const mb3_transform* local, float half_length, float radius );
 /// A triangle mesh for mb3_shape_mesh: `point_count` points (x, y, z each) and `triangle_count` triangles, three
 /// indices into the points each, wound counter-clockwise seen from outside (a mesh collides on its front only). Points
 /// within `weld` of one another are made one (0: none). NULL when it could not be made. Shapes keep using it, so it is

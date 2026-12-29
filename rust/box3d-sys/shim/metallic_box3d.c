@@ -4,6 +4,7 @@
 
 #include "box3d/box3d.h"
 #include "box3d/collision.h"
+#include "shape.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -493,7 +494,10 @@ uint64_t mb3_shape_sphere( uint64_t body, const mb3_transform* local, float radi
 {
 	b3ShapeDef def = mb3_shape_def( material, filter );
 	b3Sphere sphere = { mb3_local( local ).p, radius };
-	return b3StoreShapeId( b3CreateSphereShape( b3LoadBodyId( body ), &def, &sphere ) );
+	b3BodyId id = b3LoadBodyId( body );
+	// A round thing may spin as fast as it rolls: Box3D's limit, a quarter turn a step, is for what has corners.
+	b3Body_AllowFastRotation( id, true );
+	return b3StoreShapeId( b3CreateSphereShape( id, &def, &sphere ) );
 }
 
 uint64_t mb3_shape_hull( uint64_t body, const mb3_transform* local, const float* points, int count,
@@ -520,6 +524,16 @@ uint64_t mb3_shape_hull( uint64_t body, const mb3_transform* local, const float*
 	// The shape keeps a copy of its own.
 	b3DestroyHull( hull );
 	return shape;
+}
+
+void mb3_shape_set_round( uint64_t shape, const mb3_transform* local, float half_length, float radius )
+{
+	b3Transform at = mb3_local( local );
+	b3Capsule round = { b3TransformPoint( at, (b3Vec3){ -half_length, 0.0f, 0.0f } ),
+						b3TransformPoint( at, (b3Vec3){ half_length, 0.0f, 0.0f } ), radius };
+	b3ShapeId id = b3LoadShapeId( shape );
+	b3Shape_SetRound( id, round );
+	b3Body_AllowFastRotation( b3Shape_GetBody( id ), true );
 }
 
 void* mb3_mesh_create( const float* points, int point_count, const int32_t* indices, int triangle_count, float weld )

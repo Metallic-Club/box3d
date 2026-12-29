@@ -297,6 +297,9 @@ unsafe extern "C" {
         material: *const mb3_material,
         filter: mb3_filter,
     ) -> u64;
+    /// Says the hull `shape` stands for a cylinder along the X of `local`, `half_length` to each side: it rolls on its
+    /// curved side as a true one does, whatever its number of facets.
+    pub fn mb3_shape_set_round(shape: u64, local: *const mb3_transform, half_length: f32, radius: f32);
     /// A triangle mesh for [`mb3_shape_mesh`]: `point_count` points (x, y, z each) and `triangle_count` triangles of
     /// three indices each, wound counter-clockwise seen from outside (a mesh collides on its front only). Points within
     /// `weld` of one another are made one (0: none). Null when it could not be made. Box3D copies the input; the mesh

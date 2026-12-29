@@ -64,6 +64,10 @@ typedef struct b3Shape
 		const b3CompoundData* compound;
 	};
 
+	// A hull that stands for a cylinder: the segment along its axis between its ends, and its radius. Zero radius for
+	// any other shape. Its curved side touches as this says, so it rolls rather than going from facet to facet.
+	b3Capsule round;
+
 } b3Shape;
 
 // A single material shape keeps its material inline. Multi material meshes and compounds own a heap
@@ -116,6 +120,14 @@ int b3CollideMoverAndMesh( b3PlaneResult* planes, int capacity, const b3Mesh* sh
 int b3CollideMoverAndHeightField( b3PlaneResult* results, int capacity, const b3HeightFieldData* shape, const b3Capsule* mover );
 int b3CollideMover( b3PlaneResult* planes, int planeCapacity, const b3Shape* shape, b3Transform transform,
 					const b3Capsule* mover );
+
+// Marks a hull shape as a cylinder: see b3Shape::round.
+void b3Shape_SetRound( b3ShapeId shapeId, b3Capsule round );
+
+// Makes a manifold found with a cylinder's `round` as a capsule into the cylinder's own. The normal points towards the
+// cylinder and `axis` is the cylinder's, both in the manifold's frame. False when it was not the curved side that
+// touches, and the hull must say.
+bool b3MakeRoundManifold( b3LocalManifold* manifold, b3Vec3 axis, float radius );
 
 // Hull
 int b3FindHullSupportVertex( const b3HullData* hull, b3Vec3 direction );
