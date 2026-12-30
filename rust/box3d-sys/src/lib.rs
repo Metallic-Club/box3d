@@ -299,7 +299,12 @@ unsafe extern "C" {
     ) -> u64;
     /// Says the hull `shape` stands for a cylinder along the X of `local`, `half_length` to each side: it rolls on its
     /// curved side as a true one does, whatever its number of facets.
-    pub fn mb3_shape_set_round(shape: u64, local: *const mb3_transform, half_length: f32, radius: f32);
+    pub fn mb3_shape_set_round(
+        shape: u64,
+        local: *const mb3_transform,
+        half_length: f32,
+        radius: f32,
+    );
     /// A triangle mesh for [`mb3_shape_mesh`]: `point_count` points (x, y, z each) and `triangle_count` triangles of
     /// three indices each, wound counter-clockwise seen from outside (a mesh collides on its front only). Points within
     /// `weld` of one another are made one (0: none). Null when it could not be made. Box3D copies the input; the mesh
@@ -683,6 +688,52 @@ mod tests {
     }
 
     /// A box dropped onto a static floor comes to rest on it, and a ray from above finds it.
+    /// A cylinder thinned to a hair has no hull Box3D can work out: it is refused, where it used to stop the program or
+    /// never come back.
+    #[test]
+    fn a_hull_thinned_to_a_hair_is_refused() {
+        let _worlds = WORLDS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        unsafe {
+            let world = mb3_world_create([0.0, 0.0, 0.0].as_ptr(), 1);
+            let body = mb3_body_create(world, MB3_STATIC, &at(0.0, 0.0), 1);
+            let mut refused = 0;
+            for half in [
+                68.645065f32,
+                101.082245,
+                118.83013,
+                224.42798,
+                317.80325,
+                385.94516,
+            ] {
+                let mut radius = 0.3f32;
+                while radius > 0.0004 {
+                    let points: [[f32; 3]; 32] = core::array::from_fn(|i| {
+                        let angle = (i / 2) as f32 * core::f32::consts::TAU / 16.0;
+                        let x = if i % 2 == 0 { -half } else { half };
+                        [x, radius * angle.cos(), radius * angle.sin()]
+                    });
+                    let shape = mb3_shape_hull(
+                        body,
+                        core::ptr::null(),
+                        points.as_ptr().cast(),
+                        32,
+                        &MATERIAL,
+                        SOLID,
+                    );
+                    if shape == 0 {
+                        refused += 1;
+                        assert!(radius < 0.025, "{half} long, {radius} thick");
+                    }
+                    radius *= 0.97;
+                }
+            }
+            assert!(refused > 0);
+            mb3_world_destroy(world);
+        }
+    }
+
     #[test]
     fn a_box_falls_onto_the_floor_and_a_ray_finds_it() {
         let _worlds = WORLDS

@@ -546,6 +546,38 @@ static int CreateHullDegenerateTest( void )
 	return 0;
 }
 
+// A cylinder thinned to a hair, next to a line: merging its faces swallows one whole. The builder used to assert, or never
+// come back. Now there is a hull or there is none.
+static int CreateHullHairTest( void )
+{
+	const float lengths[] = { 60.0f, 137.29013f, 202.16449f, 237.66026f, 448.85596f, 635.6065f, 771.8903f };
+	int refused = 0;
+	for ( int k = 0; k < (int)( sizeof( lengths ) / sizeof( lengths[0] ) ); ++k )
+	{
+		for ( float radius = 0.3f; radius > 0.0004f; radius *= 0.97f )
+		{
+			b3Vec3 points[32];
+			for ( int i = 0; i < 16; ++i )
+			{
+				float angle = 2.0f * B3_PI * (float)i / 16.0f;
+				points[2 * i] = (b3Vec3){ -0.5f * lengths[k], radius * cosf( angle ), radius * sinf( angle ) };
+				points[2 * i + 1] = (b3Vec3){ 0.5f * lengths[k], radius * cosf( angle ), radius * sinf( angle ) };
+			}
+			b3HullData* hull = b3CreateHull( points, 32, 32 );
+			if ( hull == NULL )
+			{
+				refused += 1;
+				// Only a hair may be refused.
+				ENSURE( radius < 0.025f );
+				continue;
+			}
+			b3DestroyHull( hull );
+		}
+	}
+	ENSURE( refused > 0 );
+	return 0;
+}
+
 static void FillPoints2D( b3Point2D* pts, const b3Vec2* input, int count )
 {
 	for ( int i = 0; i < count; ++i )
@@ -891,6 +923,7 @@ int HullTest( void )
 	RUN_SUBTEST( CreateHullSphereStressTest );
 	RUN_SUBTEST( CreateHullMergeChurnStressTest );
 	RUN_SUBTEST( CreateHullDegenerateTest );
+	RUN_SUBTEST( CreateHullHairTest );
 	RUN_SUBTEST( TransformedBoxHullTest );
 	RUN_SUBTEST( Hull2DSquareTest );
 	RUN_SUBTEST( Hull2DCollinearTest );

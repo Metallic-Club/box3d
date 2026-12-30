@@ -16,6 +16,7 @@
 #include "box3d/math_functions.h"
 
 #include <float.h>
+#include <setjmp.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -31,6 +32,43 @@
 
 // Final hull is index-encoded with uint8_t, so vertex/edge/face counts are capped at 256.
 #define B3_HULL_MAX_COUNT ( UINT8_MAX + 1 )
+
+// Points that are nearly flat, or nearly in a line, can lead the builder astray: merging faces swallows one whole, and
+// its rings of edges no longer hold together. Upstream asserts, and without asserts it may walk such a ring forever. Here
+// the builder gives up on the hull instead (b3CreateHull returns NULL), in every build: everything it works with is in one
+// allocation b3CreateHull frees, so it can be left from anywhere.
+#if defined( _MSC_VER ) && !defined( __clang__ )
+#define B3_HULL_THREAD_LOCAL __declspec( thread )
+#else
+#define B3_HULL_THREAD_LOCAL _Thread_local
+#endif
+
+typedef struct b3HullEscape
+{
+	jmp_buf where;
+	// How many more edges it may walk.
+	int steps;
+} b3HullEscape;
+
+static B3_HULL_THREAD_LOCAL b3HullEscape* b3_hullEscape;
+
+static void b3GiveUpHull( void )
+{
+	longjmp( b3_hullEscape->where, 1 );
+}
+
+#define B3_HULL_CHECK( condition )                                                                                     \
+	do                                                                                                                 \
+	{                                                                                                                  \
+		if ( !( condition ) )                                                                                          \
+		{                                                                                                              \
+			b3GiveUpHull();                                                                                            \
+		}                                                                                                              \
+	}                                                                                                                  \
+	while ( 0 )
+
+// One more edge walked.
+#define B3_HULL_STEP() B3_HULL_CHECK( --b3_hullEscape->steps > 0 )
 
 typedef struct b3QHListNode
 {
@@ -173,7 +211,7 @@ static inline bool b3QHList_Contains( const b3QHListNode* node )
 // Insert node before `where`.
 static inline void b3QHList_Insert( b3QHListNode* node, b3QHListNode* where )
 {
-	B3_ASSERT( !b3QHList_Contains( node ) && b3QHList_Contains( where ) );
+	B3_HULL_CHECK( !b3QHList_Contains( node ) && b3QHList_Contains( where ) );
 
 	node->prev = where->prev;
 	node->next = where;
@@ -184,7 +222,7 @@ static inline void b3QHList_Insert( b3QHListNode* node, b3QHListNode* where )
 
 static inline void b3QHList_Remove( b3QHListNode* node )
 {
-	B3_ASSERT( b3QHList_Contains( node ) );
+	B3_HULL_CHECK( b3QHList_Contains( node ) );
 
 	node->prev->next = node->next;
 	node->next->prev = node->prev;
@@ -200,7 +238,7 @@ static inline void b3QHList_PushBack( b3QHListNode* head, b3QHListNode* node )
 
 static b3QHVertex* b3HullBuilder_NewVertex( b3HullBuilder* b, b3Vec3 position )
 {
-	B3_ASSERT( b->vertexCount < b->vertexCapacity );
+	B3_HULL_CHECK( b->vertexCount < b->vertexCapacity );
 	b3QHVertex* vertex = b->vertexBase + b->vertexCount++;
 
 	vertex->link.prev = NULL;
@@ -223,7 +261,7 @@ static b3QHHalfEdge* b3HullBuilder_NewEdge( b3HullBuilder* b )
 	}
 	else
 	{
-		B3_ASSERT( b->edgeCount < b->edgeCapacity );
+		B3_HULL_CHECK( b->edgeCount < b->edgeCapacity );
 		edge = b->edgeBase + b->edgeCount++;
 	}
 	// All other fields (prev/next/origin/face/twin) are written by NewFace immediately after.
@@ -248,7 +286,7 @@ static b3QHFace* b3HullBuilder_NewFace( b3HullBuilder* b, b3QHVertex* v1, b3QHVe
 	}
 	else
 	{
-		B3_ASSERT( b->faceCount < b->faceCapacity );
+		B3_HULL_CHECK( b->faceCount < b->faceCapacity );
 		face = b->faceBase + b->faceCount++;
 	}
 
@@ -317,7 +355,7 @@ static void b3HullBuilder_RetireFace( b3HullBuilder* b, b3QHFace* face )
 
 	face->edge = NULL;
 	// link.prev is already NULL after Remove (or was never set).
-	B3_VALIDATE( face->link.prev == NULL );
+	B3_HULL_CHECK( face->link.prev == NULL );
 	face->link.next = (b3QHListNode*)b->faceFreeHead;
 	b->faceFreeHead = face;
 }
@@ -409,7 +447,7 @@ static int b3FindFarthestPointFromLine( int index1, int index2, float tolerance,
 	// Compares against (2 * tolerance)^2
 	b3Vec3 ab = b3Sub( b, a );
 	float abLengthSqr = b3Dot( ab, ab );
-	B3_ASSERT( abLengthSqr > 0.0f );
+	B3_HULL_CHECK( abLengthSqr > 0.0f );
 
 	float invAbLengthSqr = 1.0f / abLengthSqr;
 	float maxDistanceSqr = 4.0f * tolerance * tolerance;
@@ -484,6 +522,7 @@ static int b3VertexCountOfFace( const b3QHFace* face )
 	do
 	{
 		count++;
+		B3_HULL_STEP();
 		edge = edge->next;
 	}
 	while ( edge != face->edge );
@@ -493,23 +532,24 @@ static int b3VertexCountOfFace( const b3QHFace* face )
 
 static void b3LinkFace( b3QHFace* face, int index, b3QHHalfEdge* twin )
 {
-	B3_ASSERT( face != twin->face );
+	B3_HULL_CHECK( face != twin->face );
 
 	b3QHHalfEdge* edge = face->edge;
 	while ( index-- > 0 )
 	{
-		B3_ASSERT( edge->face == face );
+		B3_HULL_CHECK( edge->face == face );
+		B3_HULL_STEP();
 		edge = edge->next;
 	}
 
-	B3_ASSERT( edge != twin );
+	B3_HULL_CHECK( edge != twin );
 	edge->twin = twin;
 	twin->twin = edge;
 }
 
 static void b3LinkFaces( b3QHFace* face1, int index1, b3QHFace* face2, int index2 )
 {
-	B3_ASSERT( face1 != face2 );
+	B3_HULL_CHECK( face1 != face2 );
 
 	b3QHHalfEdge* edge1 = face1->edge;
 	while ( index1-- > 0 )
@@ -523,7 +563,7 @@ static void b3LinkFaces( b3QHFace* face1, int index1, b3QHFace* face2, int index
 		edge2 = edge2->next;
 	}
 
-	B3_ASSERT( edge1 != edge2 );
+	B3_HULL_CHECK( edge1 != edge2 );
 	edge1->twin = edge2;
 	edge2->twin = edge1;
 }
@@ -535,7 +575,7 @@ static void b3NewellPlane( b3QHFace* face )
 	b3Vec3 normal = b3Vec3_zero;
 
 	b3QHHalfEdge* edge = face->edge;
-	B3_ASSERT( edge->face == face );
+	B3_HULL_CHECK( edge->face == face );
 
 	// Use the first vertex as the origin to reduce round-off
 	b3Vec3 origin = edge->origin->position;
@@ -543,7 +583,7 @@ static void b3NewellPlane( b3QHFace* face )
 	do
 	{
 		b3QHHalfEdge* twin = edge->twin;
-		B3_ASSERT( twin->twin == edge );
+		B3_HULL_CHECK( twin->twin == edge );
 
 		b3Vec3 v1 = b3Sub( edge->origin->position, origin );
 		b3Vec3 v2 = b3Sub( twin->origin->position, origin );
@@ -554,16 +594,17 @@ static void b3NewellPlane( b3QHFace* face )
 		normal.y += ( v1.z - v2.z ) * ( v1.x + v2.x );
 		normal.z += ( v1.x - v2.x ) * ( v1.y + v2.y );
 
+		B3_HULL_STEP();
 		edge = edge->next;
 	}
 	while ( edge != face->edge );
 
-	B3_ASSERT( count > 0 );
+	B3_HULL_CHECK( count > 0 );
 	centroid = b3MulSV( 1.0f / (float)count, centroid );
 	centroid = b3Add( centroid, origin );
 
 	float length = b3Length( normal );
-	B3_VALIDATE( length > 0.0f );
+	B3_HULL_CHECK( length > 0.0f );
 	normal = b3MulSV( 1.0f / length, normal );
 
 	face->centroid = centroid;
@@ -571,7 +612,6 @@ static void b3NewellPlane( b3QHFace* face )
 	face->area = 0.5f * length;
 }
 
-#if B3_DEBUG
 static bool b3CheckConsistency( const b3QHFace* face )
 {
 	if ( face->mark == B3_MARK_DELETE )
@@ -623,13 +663,13 @@ static bool b3CheckConsistency( const b3QHFace* face )
 			return false;
 		}
 
+		B3_HULL_STEP();
 		edge = edge->next;
 	}
 	while ( edge != face->edge );
 
 	return true;
 }
-#endif
 
 static void b3HullBuilder_ComputeTolerance( b3HullBuilder* b, int pointCount, const b3Vec3* points )
 {
@@ -645,7 +685,7 @@ static void b3HullBuilder_ComputeTolerance( b3HullBuilder* b, int pointCount, co
 	b->tolerance = tolerance;
 	b->minRadius = 4.0f * b->tolerance;
 	b->minOutside = 2.0f * b->minRadius;
-	B3_ASSERT( b->minRadius < b->minOutside + 3.0f * FLT_EPSILON );
+	B3_HULL_CHECK( b->minRadius < b->minOutside + 3.0f * FLT_EPSILON );
 }
 
 static bool b3HullBuilder_BuildInitialHull( b3HullBuilder* b, int pointCount, const b3Vec3* points )
@@ -713,12 +753,10 @@ static bool b3HullBuilder_BuildInitialHull( b3HullBuilder* b, int pointCount, co
 	b3LinkFaces( face3, 0, face4, 2 );
 	b3LinkFaces( face4, 0, face2, 2 );
 
-#if B3_DEBUG
-	B3_ASSERT( b3CheckConsistency( face1 ) );
-	B3_ASSERT( b3CheckConsistency( face2 ) );
-	B3_ASSERT( b3CheckConsistency( face3 ) );
-	B3_ASSERT( b3CheckConsistency( face4 ) );
-#endif
+	B3_HULL_CHECK( b3CheckConsistency( face1 ) );
+	B3_HULL_CHECK( b3CheckConsistency( face2 ) );
+	B3_HULL_CHECK( b3CheckConsistency( face3 ) );
+	B3_HULL_CHECK( b3CheckConsistency( face4 ) );
 
 	for ( int index = 0; index < pointCount; ++index )
 	{
@@ -814,7 +852,7 @@ static void b3HullBuilder_DrainConflictList( b3HullBuilder* b, b3QHFace* face )
 		b3QHList_Remove( &orphan->link );
 		b3QHList_PushBack( &b->orphanedList.link, &orphan->link );
 	}
-	B3_ASSERT( B3_LIST_EMPTY( &face->conflictListHead.link ) );
+	B3_HULL_CHECK( B3_LIST_EMPTY( &face->conflictListHead.link ) );
 }
 
 // Mark a face for deletion, drain its conflict list, and populate a fresh DFS frame for it.
@@ -846,11 +884,12 @@ static void b3HullBuilder_BuildHorizon( b3HullBuilder* b, b3QHVertex* apex, b3QH
 	b3HorizonFrame* stack = b->horizonStack;
 	int top = 0;
 
-	B3_ASSERT( top < b->horizonStackCapacity );
+	B3_HULL_CHECK( top < b->horizonStackCapacity );
 	b3HullBuilder_EnterHorizonFace( b, seed, NULL, &stack[top++] );
 
 	while ( top > 0 )
 	{
+		B3_HULL_STEP();
 		b3HorizonFrame* f = &stack[top - 1];
 
 		if ( f->started && f->edge == f->startEdge )
@@ -872,12 +911,12 @@ static void b3HullBuilder_BuildHorizon( b3HullBuilder* b, b3QHVertex* apex, b3QH
 		float distance = b3PlaneSeparation( twin->face->plane, apex->position );
 		if ( distance > b->minRadius )
 		{
-			B3_ASSERT( top < b->horizonStackCapacity );
+			B3_HULL_CHECK( top < b->horizonStackCapacity );
 			b3HullBuilder_EnterHorizonFace( b, twin->face, twin, &stack[top++] );
 		}
 		else
 		{
-			B3_ASSERT( b->horizonCount < b->horizonCapacity );
+			B3_HULL_CHECK( b->horizonCount < b->horizonCapacity );
 			b->horizon[b->horizonCount++] = edge;
 		}
 	}
@@ -888,10 +927,10 @@ static void b3HullBuilder_BuildCone( b3HullBuilder* b, b3QHVertex* apex )
 	for ( int i = 0; i < b->horizonCount; ++i )
 	{
 		b3QHHalfEdge* edge = b->horizon[i];
-		B3_ASSERT( edge->twin->twin == edge );
+		B3_HULL_CHECK( edge->twin->twin == edge );
 
 		b3QHFace* face = b3HullBuilder_NewFace( b, apex, edge->origin, edge->twin->origin );
-		B3_ASSERT( b->coneCount < b->coneCapacity );
+		B3_HULL_CHECK( b->coneCount < b->coneCapacity );
 		b->cone[b->coneCount++] = face;
 
 		b3LinkFace( face, 1, edge->twin );
@@ -916,14 +955,15 @@ static void b3HullBuilder_DestroyEdges( b3HullBuilder* b, b3QHHalfEdge* begin, b
 	{
 		b3QHHalfEdge* next = edge->next;
 		b3HullBuilder_RetireEdge( b, edge );
+		B3_HULL_STEP();
 		edge = next;
 	}
 }
 
 static void b3HullBuilder_ConnectEdges( b3HullBuilder* b, b3QHHalfEdge* prev, b3QHHalfEdge* next )
 {
-	B3_ASSERT( prev != next );
-	B3_ASSERT( prev->face == next->face );
+	B3_HULL_CHECK( prev != next );
+	B3_HULL_CHECK( prev->face == next->face );
 
 	// If both shared neighbors are the same face, prev and next together would orphan that face.
 	if ( prev->twin->face == next->twin->face )
@@ -943,11 +983,11 @@ static void b3HullBuilder_ConnectEdges( b3HullBuilder* b, b3QHHalfEdge* prev, b3
 			b3QHHalfEdge* deadEdge2 = next->twin->prev; // third edge of the dead triangle
 
 			twin = deadEdge2->twin;
-			B3_ASSERT( twin->face->mark != B3_MARK_DELETE );
+			B3_HULL_CHECK( twin->face->mark != B3_MARK_DELETE );
 
 			b3QHFace* opposingFace = prev->twin->face;
 			opposingFace->mark = B3_MARK_DELETE;
-			B3_ASSERT( b->mergedFacesCount < b->mergedFacesCapacity );
+			B3_HULL_CHECK( b->mergedFacesCount < b->mergedFacesCapacity );
 			b->mergedFaces[b->mergedFacesCount++] = opposingFace;
 
 			prev->next = next->next;
@@ -1003,7 +1043,7 @@ static void b3HullBuilder_AbsorbFaces( b3HullBuilder* b, b3QHFace* face )
 {
 	for ( int i = 0; i < b->mergedFacesCount; ++i )
 	{
-		B3_ASSERT( b->mergedFaces[i]->mark == B3_MARK_DELETE );
+		B3_HULL_CHECK( b->mergedFaces[i]->mark == B3_MARK_DELETE );
 		b3QHListNode* head = &b->mergedFaces[i]->conflictListHead.link;
 
 		b3QHListNode* node = head->next;
@@ -1032,7 +1072,7 @@ static void b3HullBuilder_AbsorbFaces( b3HullBuilder* b, b3QHFace* face )
 			}
 		}
 
-		B3_ASSERT( B3_LIST_EMPTY( head ) );
+		B3_HULL_CHECK( B3_LIST_EMPTY( head ) );
 
 		// Conflict list is now drained. Retire this face to the free list.
 		b3HullBuilder_RetireFace( b, b->mergedFaces[i] );
@@ -1052,35 +1092,38 @@ static void b3HullBuilder_ConnectFaces( b3HullBuilder* b, b3QHHalfEdge* edge )
 
 	while ( edgePrev->twin->face == twin->face )
 	{
-		B3_ASSERT( edgePrev->twin == twinNext );
-		B3_ASSERT( twinNext->twin == edgePrev );
+		B3_HULL_CHECK( edgePrev->twin == twinNext );
+		B3_HULL_CHECK( twinNext->twin == edgePrev );
 
+		B3_HULL_STEP();
 		edgePrev = edgePrev->prev;
 		twinNext = twinNext->next;
 	}
-	B3_ASSERT( edgePrev->face != twinNext->face );
+	B3_HULL_CHECK( edgePrev->face != twinNext->face );
 
 	while ( edgeNext->twin->face == twin->face )
 	{
-		B3_ASSERT( edgeNext->twin == twinPrev );
-		B3_ASSERT( twinPrev->twin == edgeNext );
+		B3_HULL_CHECK( edgeNext->twin == twinPrev );
+		B3_HULL_CHECK( twinPrev->twin == edgeNext );
 
+		B3_HULL_STEP();
 		edgeNext = edgeNext->next;
 		twinPrev = twinPrev->prev;
 	}
-	B3_ASSERT( edgeNext->face != twinPrev->face );
+	B3_HULL_CHECK( edgeNext->face != twinPrev->face );
 
 	face->edge = edgePrev;
 
 	// Discard opposing face. mergedFaces is single-buffered: ConnectFaces does not nest.
 	b->mergedFacesCount = 0;
-	B3_ASSERT( b->mergedFacesCount < b->mergedFacesCapacity );
+	B3_HULL_CHECK( b->mergedFacesCount < b->mergedFacesCapacity );
 	b->mergedFaces[b->mergedFacesCount++] = twin->face;
 	twin->face->mark = B3_MARK_DELETE;
 	twin->face->edge = NULL;
 
 	for ( b3QHHalfEdge* absorbed = twinNext; absorbed != twinPrev->next; absorbed = absorbed->next )
 	{
+		B3_HULL_STEP();
 		absorbed->face = face;
 	}
 
@@ -1094,9 +1137,7 @@ static void b3HullBuilder_ConnectFaces( b3HullBuilder* b, b3QHHalfEdge* edge )
 	// Existing conflicts now have stale distances under the new plane; AbsorbFaces will then
 	// add more incrementally and update the cache as it goes.
 	b3HullBuilder_RecacheConflicts( face, b->minOutside );
-#if B3_DEBUG
-	B3_ASSERT( b3CheckConsistency( face ) );
-#endif
+	B3_HULL_CHECK( b3CheckConsistency( face ) );
 
 	b3HullBuilder_AbsorbFaces( b, face );
 }
@@ -1115,6 +1156,7 @@ static bool b3HullBuilder_MergeConcave( b3HullBuilder* b, b3QHFace* face )
 			return true;
 		}
 
+		B3_HULL_STEP();
 		edge = edge->next;
 	}
 	while ( edge != face->edge );
@@ -1136,6 +1178,7 @@ static bool b3HullBuilder_MergeCoplanar( b3HullBuilder* b, b3QHFace* face )
 			return true;
 		}
 
+		B3_HULL_STEP();
 		edge = edge->next;
 	}
 	while ( edge != face->edge );
@@ -1166,11 +1209,12 @@ static void b3HullBuilder_MergeFaces( b3HullBuilder* b )
 					bestEdge = edge;
 				}
 
+				B3_HULL_STEP();
 				edge = edge->next;
 			}
 			while ( edge != face->edge );
 
-			B3_ASSERT( bestEdge != NULL );
+			B3_HULL_CHECK( bestEdge != NULL );
 			b3HullBuilder_ConnectFaces( b, bestEdge );
 		}
 	}
@@ -1225,7 +1269,7 @@ static void b3HullBuilder_ResolveVertices( b3HullBuilder* b )
 
 		if ( maxFace != NULL )
 		{
-			B3_ASSERT( maxFace->mark == B3_MARK_VISIBLE );
+			B3_HULL_CHECK( maxFace->mark == B3_MARK_VISIBLE );
 			b3QHList_PushBack( &maxFace->conflictListHead.link, &vertex->link );
 			vertex->conflictFace = maxFace;
 			if ( maxDistance > maxFace->maxConflictDistance )
@@ -1237,7 +1281,7 @@ static void b3HullBuilder_ResolveVertices( b3HullBuilder* b )
 		// Otherwise: vertex is interior to the hull. Its slot in the bump pool is abandoned.
 	}
 
-	B3_ASSERT( B3_LIST_EMPTY( &b->orphanedList.link ) );
+	B3_HULL_CHECK( B3_LIST_EMPTY( &b->orphanedList.link ) );
 }
 
 static void b3HullBuilder_ResolveFaces( b3HullBuilder* b )
@@ -1252,7 +1296,7 @@ static void b3HullBuilder_ResolveFaces( b3HullBuilder* b )
 
 		if ( face->mark == B3_MARK_DELETE && b3QHList_Contains( &face->link ) )
 		{
-			B3_ASSERT( B3_LIST_EMPTY( &face->conflictListHead.link ) );
+			B3_HULL_CHECK( B3_LIST_EMPTY( &face->conflictListHead.link ) );
 
 			// Each half-edge is owned by exactly one face, so ring walks over the
 			// dead region retire every interior edge exactly once. Merge deleted
@@ -1263,6 +1307,7 @@ static void b3HullBuilder_ResolveFaces( b3HullBuilder* b )
 			{
 				b3QHHalfEdge* next = edge->next;
 				b3HullBuilder_RetireEdge( b, edge );
+				B3_HULL_STEP();
 				edge = next;
 			}
 			while ( edge != start );
@@ -1291,11 +1336,11 @@ static void b3HullBuilder_AddVertexToHull( b3HullBuilder* b, b3QHVertex* vertex 
 
 	b->horizonCount = 0;
 	b3HullBuilder_BuildHorizon( b, vertex, face );
-	B3_ASSERT( b->horizonCount >= 3 );
+	B3_HULL_CHECK( b->horizonCount >= 3 );
 
 	b->coneCount = 0;
 	b3HullBuilder_BuildCone( b, vertex );
-	B3_ASSERT( b->coneCount >= 3 );
+	B3_HULL_CHECK( b->coneCount >= 3 );
 
 	b3HullBuilder_MergeFaces( b );
 	b3HullBuilder_ResolveVertices( b );
@@ -1315,6 +1360,7 @@ static void b3HullBuilder_CleanHull( b3HullBuilder* b, b3Vec3 origin )
 		do
 		{
 			edge->origin->reachable = true;
+			B3_HULL_STEP();
 			edge = edge->next;
 			halfEdgeCount++;
 		}
@@ -1350,7 +1396,6 @@ static void b3HullBuilder_CleanHull( b3HullBuilder* b, b3Vec3 origin )
 	b->finalFaceCount = faceCount;
 }
 
-#if B3_DEBUG
 static bool b3HullBuilder_IsConsistent( const b3HullBuilder* b )
 {
 	int v = b->finalVertexCount;
@@ -1415,6 +1460,7 @@ static bool b3HullBuilder_IsConsistent( const b3HullBuilder* b )
 				return false;
 			}
 
+			B3_HULL_STEP();
 			edge = edge->next;
 		}
 		while ( edge != face->edge );
@@ -1422,7 +1468,6 @@ static bool b3HullBuilder_IsConsistent( const b3HullBuilder* b )
 
 	return true;
 }
-#endif
 
 static bool b3HullBuilder_HasHull( const b3HullBuilder* b )
 {
@@ -1465,9 +1510,7 @@ static bool b3HullBuilder_Construct( b3HullBuilder* b, const b3Vec3* points, int
 
 	b3HullBuilder_CleanHull( b, origin );
 
-#if B3_DEBUG
-	B3_ASSERT( b3HullBuilder_IsConsistent( b ) );
-#endif
+	B3_HULL_CHECK( b3HullBuilder_IsConsistent( b ) );
 
 	return b3HullBuilder_HasHull( b );
 }
@@ -2153,7 +2196,17 @@ b3HullData* b3CreateHull( const b3Vec3* points, int pointCount, int maxVertexCou
 
 	b3Vec3* shiftedPoints = (b3Vec3*)( work + sizes.offsetShiftedPoints );
 
-	bool ok = b3HullBuilder_Construct( &builder, points, pointCount, clampedMaxCount, origin, shiftedPoints );
+	b3HullEscape escape;
+	// Far more than building a hull of so many corners takes.
+	escape.steps = 4096 + 256 * clampedMaxCount * clampedMaxCount;
+	b3HullEscape* outer = b3_hullEscape;
+	b3_hullEscape = &escape;
+	volatile bool ok = false;
+	if ( setjmp( escape.where ) == 0 )
+	{
+		ok = b3HullBuilder_Construct( &builder, points, pointCount, clampedMaxCount, origin, shiftedPoints );
+	}
+	b3_hullEscape = outer;
 	if ( ok == false )
 	{
 		b3Free( work, sizes.totalBytes );
